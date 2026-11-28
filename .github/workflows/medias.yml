@@ -47,9 +47,9 @@ jobs:
         run: |
           [ -n "$RCLONE_CONF" ] || { echo "::error::secret RCLONE_CONF absent"; exit 1; }
           for i in 1 2 3; do pip install -q -U yt-dlp requests && break; sleep 10; done
-          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
-          command -v pdftotext >/dev/null || sudo apt-get install -y -qq --no-install-recommends poppler-utils || true
-          command -v tesseract >/dev/null || sudo apt-get install -y -qq --no-install-recommends tesseract-ocr || true   # lit les captures : page bloquée → refusée
+          command -v ffmpeg >/dev/null || { { timeout 180 sudo apt-get update -qq || true; } && timeout 600 sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+          command -v pdftotext >/dev/null || timeout 600 sudo apt-get install -y -qq --no-install-recommends poppler-utils || true
+          command -v tesseract >/dev/null || timeout 600 sudo apt-get install -y -qq --no-install-recommends tesseract-ocr || true   # lit les captures : page bloquée → refusée
           # vrai navigateur pour les captures d'articles (ferme la fenêtre des cookies) — facultatif, jamais bloquant
           (pip install -q playwright && timeout 300 python3 -m playwright install --with-deps chromium >/dev/null 2>&1) \
             || echo "::notice::navigateur de capture indisponible : services de capture en ligne utilisés"
