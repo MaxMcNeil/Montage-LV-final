@@ -66,6 +66,8 @@ if [ "$MODE" = "publier" ]; then
   SNAME="$NAME"; EXTRA=()
   if [ -s output/montage-shorts-vertical.mp4 ]; then
     SNAME="pour-les-Shorts-seulement-$SAFE-vertical.mp4"
+    # « les deux » formats (ou version verticale en mode commentaire) : la verticale est une 2e vidéo À PUBLIER
+    [ -s output/deux-formats.flag ] && SNAME="A-PUBLIER-montage-$SAFE-VERTICAL.mp4"
     ln -f output/montage-shorts-vertical.mp4 "output/$SNAME" 2>/dev/null || cp output/montage-shorts-vertical.mp4 "output/$SNAME"
     EXTRA=("output/$SNAME")
     echo "Version verticale pour les Shorts : $SNAME"
@@ -83,7 +85,11 @@ if [ "$MODE" = "publier" ]; then
   fi
 
   { echo "## $VERDICT"; echo; echo "🔗 **Chaîne \`$CHAINE_ID\`** — montage terminé ($(date -u +%d/%m/%Y)). Release supprimée automatiquement après 2 jours."
-    echo; echo "🎬 **Ta vidéo à publier : \`$NAME\`**$([ "$SNAME" != "$NAME" ] && echo " — l'autre fichier (\`$SNAME\`) sert seulement aux Shorts")"
+    if [ -s output/deux-formats.flag ] && [ "$SNAME" != "$NAME" ]; then
+      echo; echo "🎬 **Tes 2 vidéos à publier : \`$NAME\` (horizontale) et \`$SNAME\` (verticale)**"
+    else
+      echo; echo "🎬 **Ta vidéo à publier : \`$NAME\`**$([ "$SNAME" != "$NAME" ] && echo " — l'autre fichier (\`$SNAME\`) sert seulement aux Shorts")"
+    fi
     echo; echo "Les Shorts de ce montage arrivent dans Push-overlay, release \`$TAG\`."
     [ -n "${CHAINE_ORIGINE:-}" ] && echo "Fond vert : ${CHAINE_ORIGINE}"
     echo; echo "---"; echo; head -c 110000 output/PLAN.md; } > /tmp/notes-chaine.md

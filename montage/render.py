@@ -514,6 +514,10 @@ def _opener_framed(seg, ctx: Ctx, out: Path, pa: Path, pb: Path, mode: str, open
             vw, vh = contenir(pw, ph, *_dims(ins))
         elif ctx.o == "h":   # extrait entier visible (aucune partie coupée), centré dans la zone média
             vw, vh = pw // 2 * 2, int(pw * H / W) // 2 * 2
+        elif ins.get("_com") and _dims(ins)[1] > _dims(ins)[0] * 1.15:
+            # vertical, vidéo COMMENTÉE verticale : entière (jamais recadrée), comme son cadre « en pause »
+            from .commentaire import contenir
+            vw, vh = contenir(pw, ph, *_dims(ins))
         elif _dims(ins)[0] > _dims(ins)[1] * 1.2:
             # vertical, extrait préparé en horizontal (version verticale d'un montage horizontal) : en entier
             vw, vh = pw // 2 * 2, min(ph, int(pw * _dims(ins)[1] / _dims(ins)[0])) // 2 * 2

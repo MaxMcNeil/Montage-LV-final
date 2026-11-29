@@ -42,6 +42,8 @@ cp "$F" "output/$NAME"
 SNAME="$NAME"; EXTRA=()
 if [ -s output/montage-shorts-vertical.mp4 ]; then
   SNAME="pour-les-Shorts-seulement-${BASE:-video}-vertical.mp4"
+  # « les deux » formats (ou version verticale en mode commentaire) : la verticale est une 2e vidéo À PUBLIER
+  [ -s output/deux-formats.flag ] && SNAME="A-PUBLIER-montage-${BASE:-video}-VERTICAL.mp4"
   cp output/montage-shorts-vertical.mp4 "output/$SNAME"
   EXTRA=("output/$SNAME")
   MBV=$(( $(stat -c %s "output/$SNAME") / 1048576 )); [ "$MBV" -gt "$MB" ] && MB=$MBV

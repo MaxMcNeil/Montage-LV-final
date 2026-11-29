@@ -78,12 +78,12 @@ on:
         options: [oui, non]
         default: oui
       format_sortie:
-        description: "🖼 Format de la vidéo montée : auto = même format que ta vidéo · horizontal ou vertical = forcé (mêmes cartes, animations et inserts)"
+        description: "🖼 Format de la vidéo montée : auto = même format que ta vidéo · horizontal ou vertical = forcé (mêmes cartes, animations et inserts) · les deux = 2 vidéos À PUBLIER, une horizontale + une verticale (mêmes coupes, extraits et son ; mode normal ET commentaire ; environ 2 fois plus long)"
         type: choice
-        options: [auto, horizontal, vertical]
+        options: [auto, horizontal, vertical, les deux]
         default: auto
       version_verticale:
-        description: "📱 Vidéo HORIZONTALE : faire aussi une version verticale (pour les Shorts, rien de coupé). auto = seulement si les Shorts sont enchaînés"
+        description: "📱 Vidéo HORIZONTALE : faire aussi une version verticale (rien de coupé). auto = seulement si les Shorts sont enchaînés (jamais en mode commentaire) · oui = toujours ; en mode commentaire c'est une 2e vidéo À PUBLIER (pour 2 vidéos à publier dans tous les cas : Format = les deux)"
         type: choice
         options: [auto, oui, non]
         default: auto

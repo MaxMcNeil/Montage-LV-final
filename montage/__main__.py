@@ -60,6 +60,12 @@ def options(path: str | None) -> dict:
     o["affirmations"] = "0" if (o.get("affirmations") or "") in no else str(min(30, int(m.group(0)))) if m else "auto"
     o["chaine"] = (o.get("chaine") or "auto").strip() or "auto"
     fm = (o.get("format") or "auto").strip().lower()
+    # « les deux » : la vidéo montée en HORIZONTAL (format forcé si tu t'es filmé en vertical) + la même en VERTICAL,
+    # toutes deux à publier (mode normal ET mode commentaire, toutes langues)
+    o["deux_formats"] = "oui" if re.sub(r"[^a-z0-9+]", "", fm) in ("lesdeux", "deux", "both", "hv", "h+v", "2", "lesdeuxformats",
+                                                                     "entrambi", "tuttiedue") or "deux" in fm else "non"
+    if o["deux_formats"] == "oui":
+        fm = "horizontal"
     o["format"] = ("h" if fm in ("h", "horizontal", "horizontale", "paysage", "16:9", "16/9", "orizzontale", "landscape", "أفقي")
                    else "v" if fm in ("v", "vertical", "verticale", "portrait", "9:16", "9/16", "short", "shorts", "عمودي")
                    else "auto")
@@ -795,6 +801,9 @@ def main(argv=None) -> int:
     #     cartes, même son), sinon Push-overlay découperait une bande au centre (cartes, cadres et titres coupés)
     vert_note = None
     want_v = (os.environ.get("MONTAGE_VERSION_VERTICALE") or "auto").strip().lower()
+    deux = opts.get("deux_formats") == "oui"
+    if deux:
+        want_v = "oui"
     chained = bool((os.environ.get("CHAINE_ID") or "").strip()) or \
         (os.environ.get("MONTAGE_CHAINE_SHORTS") or "").strip().lower() == "oui"
     if orient == "v" and R.THEME is not None and chained:
@@ -822,19 +831,37 @@ def main(argv=None) -> int:
                 C.GEOM["v"].update(geom_th)
                 R.THEME = theme_keep
         log.info("Shorts : %s", vert_note)
-    if orient == "h" and opts.get("mode") != "commentaire" and (want_v == "oui" or (want_v == "auto" and chained)):
+    # mode commentaire : pas de Shorts, donc pas de version verticale « auto » ; mais « oui » / « les deux » la font
+    # (la vidéo commentée en pause est refaite au format vertical, rien de coupé)
+    com_ok = bool(com_info and not com_info.get("erreur"))
+    if orient == "h" and (want_v == "oui" or (want_v == "auto" and chained and opts.get("mode") != "commentaire")):
         render_min = (time.time() - T_RENDER0) / 60
         left_min = float(os.environ.get("MONTAGE_BUDGET_MIN", "320")) - (time.time() - T0) / 60
         if render_min * 1.3 + 5 > left_min:
-            vert_note = (f"⚠ version verticale pour les Shorts non faite (temps restant {left_min:.0f} min, il en faudrait "
-                         f"~{render_min * 1.3 + 5:.0f}) : les Shorts seront recadrés au centre")
+            vert_note = (f"⚠ version verticale non faite (temps restant {left_min:.0f} min, il en faudrait "
+                         f"~{render_min * 1.3 + 5:.0f}) : " + ("seule la version horizontale est publiée"
+                                                               if (deux or opts.get("mode") == "commentaire")
+                                                               else "les Shorts seront recadrés au centre"))
         else:
+            restore_com = None
             try:
+                if com_ok:      # vidéo commentée en pause : cadres refaits pour la mise en page verticale
+                    from . import commentaire as COM
+                    x_c = next((x for x in att if x["name"] == com_info.get("video")), None)
+                    restore_com = COM.vers_vertical(segs, x_c, work) if x_c else None
                 vert_note = _vertical_version(segs, sub_fn=_textes, brand=brand, aud=aud, vsrc=vsrc, vinfo=vinfo,
                                               face=face, work=work, outd=outd, fonts=fonts, lang=lang)
+                if deux or opts.get("mode") == "commentaire":
+                    (outd / "deux-formats.flag").write_text("oui\n", encoding="utf-8")   # 2e vidéo À PUBLIER
+                    vert_note = vert_note.replace("version verticale pour les Shorts prête", "version VERTICALE prête")
             except Exception as e:  # noqa: BLE001 - jamais bloquant : le montage horizontal est déjà prêt
                 log.warning("version verticale impossible : %s", e)
-                vert_note = f"⚠ version verticale pour les Shorts impossible ({type(e).__name__}) : Shorts recadrés au centre"
+                vert_note = (f"⚠ version verticale impossible ({type(e).__name__}) : seule la version horizontale est publiée"
+                             if (deux or opts.get("mode") == "commentaire")
+                             else f"⚠ version verticale pour les Shorts impossible ({type(e).__name__}) : Shorts recadrés au centre")
+            finally:
+                if restore_com:
+                    restore_com()
         log.info("Version verticale : %s", vert_note)
     log.info("%s", ai.usage_line())
 

@@ -200,7 +200,7 @@ def zone_video(orient: str, clip_wh: tuple, side: str = "left") -> tuple:
     W, H = (1920, 1080) if orient == "h" else (1080, 1920)
     pw, ph = C.GEOM[orient][side]["panel"][2:]
     cw_, ch_ = clip_wh if clip_wh and clip_wh[0] and clip_wh[1] else (16, 9)
-    if orient == "h" and ch_ > cw_ * 1.15:
+    if ch_ > cw_ * 1.15:      # vidéo commentée VERTICALE : entière, la plus grande possible (montage h OU v)
         vw, vh = contenir(pw, ph, cw_, ch_)
     elif orient == "h":
         vw, vh = pw // 2 * 2, int(pw * H / W) // 2 * 2
@@ -301,3 +301,46 @@ def permanent(segs: list, panels: list) -> int:
             s.panel["after_insert"] = bool(p and p.kind == "insert")
             s.panel["before_insert"] = bool(q and q.kind == "insert")
     return n
+
+
+def vers_vertical(segs: list, x_c: dict, work: Path):
+    """Version VERTICALE d'un montage commentaire horizontal : la vidéo commentée en pause (cadres précalculés à la
+    taille de la mise en page horizontale) est refaite à la taille de la zone verticale, au même endroit du montage.
+    Renvoie une fonction qui remet les cadres horizontaux (le montage horizontal reste exactement le même)."""
+    from .render import _dims
+    vl = x_c.get("label") or Path(str(x_c.get("name") or "")).stem.replace("_", " ")
+    wv = work / "vertical_commentaire"
+    com = [s for s in segs if s.kind == "insert" and s.insert.get("commentaire")]
+    nouveau, avant = {}, []
+    for k, s in enumerate(com):
+        a = s.insert["asset"]
+        old = a.get("_pause_panel")
+        new = panneau_pause(x_c["path"], s.insert["passage"], vl, "v", wv, k, _dims(a))
+        if old is not None:
+            nouveau[id(old)] = new
+        avant.append((a, old))
+        a["_pause_panel"] = new
+    # cadre « après le dernier passage » (dernière image, sans « à suivre ») : celui des plans en pause sans passage après
+    fin = {id(s.panel["v"]["asset"]): s.panel["v"]["asset"] for s in segs
+           if s.kind == "split" and s.panel and s.panel.get("persistent") and id(s.panel["v"]["asset"]) not in nouveau}
+    if com and fin:
+        p_ = dict(com[-1].insert["passage"])
+        p_["start"] = max(float(p_["start"]), float(p_["end"]) - 1.2)
+        last = panneau_pause(x_c["path"], p_, vl, "v", wv, len(com), _dims(com[-1].insert["asset"]), titre="")
+        for i_ in fin:
+            nouveau[i_] = last
+    remis = []
+    for s in segs:
+        if s.kind == "split" and s.panel and s.panel.get("persistent"):
+            o_ = s.panel["v"]["asset"]
+            if id(o_) in nouveau:
+                remis.append((s, o_))
+                s.panel["v"]["asset"] = nouveau[id(o_)]
+
+    def restore():
+        for a, old in avant:
+            a["_pause_panel"] = old
+        for s, o_ in remis:
+            s.panel["v"]["asset"] = o_
+    log.info("Commentaire : %d cadre(s) de la vidéo en pause refait(s) pour la version verticale", len(set(map(id, nouveau.values()))))
+    return restore
