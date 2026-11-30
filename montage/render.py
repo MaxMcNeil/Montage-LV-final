@@ -304,7 +304,11 @@ def render_split(seg, ctx: Ctx, out: Path):
     im_over = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", lay["over"])
     fa_n = min(int(0.5 * FPS), N // 3)
     fb_n = min(int(0.42 * FPS), N // 3)
-    g.add("[cat]split=4[cbg][ccard][cfa][cfb]")
+    # ⚠ MÉMOIRE : jamais de branche « fin du plan » (trim=start_frame) sur un split : ffmpeg y garderait TOUTES les images
+    # du plan en mémoire jusqu'à la fin (≈ 3 Mo par image en 1080p → plusieurs Go pour un plan d'une minute, la machine
+    # GitHub est tuée). Les fondus d'entrée / sortie se font donc par transparence du composé POSÉ SUR ton plan plein
+    # cadre, les deux branches avançant au même rythme (mémoire constante, quelle que soit la durée du plan).
+    g.add("[cat]split=3[cbg][ccard][cplain]")
     g.add(f"[cbg]scale={W // 6}:{H // 6},boxblur=6:2,scale={W}:{H},eq=brightness=-0.06:saturation=0.5[bg0]")
     g.add(f"color=c={C.ff_color(C.NAVY, 0.50)}:s={W}x{H}:r={FPS}[tint]")
     g.add("[bg0][tint]overlay=shortest=1[bg]")
@@ -367,18 +371,16 @@ def render_split(seg, ctx: Ctx, out: Path):
     g.add(f"[b3][pf]overlay=x='{xe}':y='{ye}':eval=frame:shortest=1[b4]")
     norm = f"fps={FPS},settb=1/{FPS},format=yuv420p"
     g.add(f"[b4]{norm}[comp]")
-    g.add(f"[cfa]trim=end_frame={fa_n + 2},setpts=PTS-STARTPTS,{norm}[fa]")
-    g.add(f"[cfb]trim=start_frame={N - fb_n},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,{norm}[fb]")
-    if still_in:     # (mode commentaire) déjà dans cette mise en page : pas de fondu depuis le plein cadre
-        g.add("[fa]nullsink")
-        g.add("[comp]null[x1]")
+    # fondu depuis / vers ton plan plein cadre (même rendu qu'avant : mélange linéaire), sans tampon d'images
+    fx = [] if still_in else [f"fade=t=in:st=0:d={fa_n / FPS:.4f}:alpha=1"]
+    fx += [] if still_out else [f"fade=t=out:st={(N - fb_n) / FPS:.4f}:d={fb_n / FPS:.4f}:alpha=1"]
+    if not fx:       # (mode commentaire) plan entre deux plans de même mise en page : ni fondu d'entrée ni de sortie
+        g.add("[cplain]nullsink")
+        g.add("[comp]null[x2]")
     else:
-        g.add(f"[fa][comp]xfade=transition=fade:duration={fa_n / FPS:.4f}:offset=0[x1]")
-    if still_out:
-        g.add("[fb]nullsink")
-        g.add("[x1]null[x2]")
-    else:
-        g.add(f"[x1][fb]xfade=transition=fade:duration={fb_n / FPS:.4f}:offset={(N - fb_n) / FPS:.4f}[x2]")
+        g.add(f"[cplain]{norm}[pl]")
+        g.add(f"[comp]format=yuva420p,{','.join(fx)}[ca]")
+        g.add(f"[pl][ca]overlay=x=0:y=0:shortest=1,{norm}[x2]")
     g.add(f"[x2]tpad=stop_mode=clone:stop_duration=1,{ctx.ass_tail(seg.out0)}[out]")
     g.run(out, N, "out", out.with_suffix(".txt"))
 

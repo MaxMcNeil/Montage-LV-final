@@ -17,11 +17,78 @@ VIDEO_EXT = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".3gp", ".mts")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".avif")
 
 
+def _mem_total() -> int:
+    try:
+        for ln in open("/proc/meminfo", encoding="ascii"):
+            if ln.startswith("MemTotal:"):
+                return int(ln.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+# GARDE-FOU MÉMOIRE : un ffmpeg qui dépasse cette part de la mémoire de la machine est arrêté AVANT que la machine
+# GitHub entière ne soit tuée (sinon tout le montage est perdu, sans message). Le segment concerné passe alors par sa
+# version de secours (déjà prévue au rendu) et c'est écrit dans le journal.
+MEM_CAP = int(_mem_total() * float(os.environ.get("MONTAGE_FFMPEG_MEM_PART", "0.33"))) or 0
+
+
+def _rss(pid: int) -> int:
+    try:
+        for ln in open(f"/proc/{pid}/status", encoding="ascii"):
+            if ln.startswith("VmRSS:"):
+                return int(ln.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def _run_guarded(cmd: list, timeout: float | None, quiet: bool) -> subprocess.CompletedProcess:
+    import threading
+    import time as _t
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE if quiet else None, stderr=subprocess.PIPE if quiet else None,
+                         text=True)
+    out, err = [], []
+    th = []
+    if quiet:
+        for st, acc in ((p.stdout, out), (p.stderr, err)):
+            t = threading.Thread(target=lambda s=st, a=acc: a.append(s.read()), daemon=True)
+            t.start()
+            th.append(t)
+    t0, over = _t.time(), 0
+    while p.poll() is None:
+        if timeout and _t.time() - t0 > timeout:
+            p.kill()
+            p.wait()
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if MEM_CAP and _rss(p.pid) > MEM_CAP:
+            over += 1
+            if over >= 3:      # 3 mesures de suite (~1,5 s) : vraie dérive, pas un pic passager
+                p.kill()
+                p.wait()
+                for t in th:
+                    t.join(5)
+                log.warning("ffmpeg arrêté : plus de %.1f Go de mémoire (garde-fou, la machine aurait été tuée)",
+                            MEM_CAP / 1e9)
+                return subprocess.CompletedProcess(cmd, 137, "".join(out),
+                                                   "".join(err) + f"\ngarde-fou mémoire : ffmpeg arrêté au-delà de "
+                                                   f"{MEM_CAP / 1e9:.1f} Go")
+        else:
+            over = 0
+        _t.sleep(0.5)
+    for t in th:
+        t.join(10)
+    return subprocess.CompletedProcess(cmd, p.returncode, "".join(out), "".join(err))
+
+
 def run(cmd: list, timeout: float | None = None, check: bool = True, quiet: bool = True) -> subprocess.CompletedProcess:
     cmd = [str(c) for c in cmd]
     if cmd and cmd[0] == "ffmpeg" and "-loglevel" not in cmd:
         cmd[1:1] = ["-hide_banner", "-loglevel", "error", "-nostdin"]
-    r = subprocess.run(cmd, capture_output=quiet, text=True, timeout=timeout)
+    if cmd and Path(cmd[0]).name == "ffmpeg" and MEM_CAP:
+        r = _run_guarded(cmd, timeout, quiet)
+    else:
+        r = subprocess.run(cmd, capture_output=quiet, text=True, timeout=timeout)
     if check and r.returncode != 0:
         err = (r.stderr or "").strip().splitlines()[-12:] if quiet else []
         raise RuntimeError(f"échec de {Path(cmd[0]).name} ({r.returncode}) :\n" + "\n".join(err))

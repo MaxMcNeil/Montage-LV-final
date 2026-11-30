@@ -175,13 +175,12 @@ def build(ctx, pieces: list, dur: float, out: Path) -> Path | None:
         # plus sombre (le regard va sur la vidéo), puis redevient net juste avant de revenir sur toi.
         t0 = min(RACK_AT, lens[0] - 0.3)
         e0 = dur - RACK_BACK
-        filt.append("[full]split=3[s1][s2][s3]")
-        filt.append(f"[s1]trim=duration={t0 + RACK_IN:.3f},setpts=PTS-STARTPTS[sa]")
-        filt.append(f"[s2]trim=start={t0:.3f},setpts=PTS-STARTPTS,gblur=sigma={BLUR},"
-                    f"eq=brightness=-0.05:saturation=0.8[sb]")
-        filt.append(f"[sa][sb]xfade=transition=fade:duration={RACK_IN:.3f}:offset={t0:.3f}[m]")
-        filt.append(f"[s3]trim=start={e0:.3f},setpts=PTS-STARTPTS[sc]")
-        filt.append(f"[m][sc]xfade=transition=fade:duration={RACK_OUT:.3f}:offset={e0:.3f},format=yuv420p[v]")
+        # (version flou posée par transparence sur la version nette : les deux branches avancent ensemble — jamais de
+        #  branche « trim=start » sur un split, qui garderait toutes les images en mémoire jusque-là)
+        filt.append("[full]split=2[s1][s2]")
+        filt.append(f"[s2]gblur=sigma={BLUR},eq=brightness=-0.05:saturation=0.8,format=yuva420p,"
+                    f"fade=t=in:st={t0:.3f}:d={RACK_IN:.3f}:alpha=1,fade=t=out:st={e0:.3f}:d={RACK_OUT:.3f}:alpha=1[sb]")
+        filt.append("[s1][sb]overlay=x=0:y=0:shortest=1,format=yuv420p[v]")
     else:
         filt.append("[full]null[v]")
     try:
