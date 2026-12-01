@@ -300,6 +300,48 @@ jobs:
           [ "$ok" = 1 ] || { echo "::error::Installation des outils Python impossible (PyPI injoignable ?) : relance le run"; exit 1; }
           pip install -q -U yt-dlp || echo "::warning::mise à jour de yt-dlp impossible (version déjà installée utilisée)"
 
+      - name: Contourner le blocage YouTube (jeton PO + tes cookies) — automatique, jamais bloquant
+        continue-on-error: true
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          pip install -q -U "yt-dlp[default,curl-cffi]" || true   # extraits YouTube trouvés par la recherche (Finder, presse)
+          if [ -n "$YT_COOKIES" ]; then
+            f="$RUNNER_TEMP/yt-cookies.txt"; printf '%s\n' "$YT_COOKIES" > "$f"; chmod 600 "$f"
+            echo "YT_COOKIES_FILE=$f" >> "$GITHUB_ENV"; echo "Cookies YouTube : prêts"
+          fi
+          if command -v docker >/dev/null && timeout 120 pip install -q --timeout 30 bgutil-ytdlp-pot-provider && \
+             timeout 180 docker run --name bgutil-provider -d --rm --init -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider >/dev/null 2>&1; then
+            echo "Jeton PO (bgutil) : prêt"
+          else
+            pip uninstall -y -q bgutil-ytdlp-pot-provider >/dev/null 2>&1 || true
+            echo "::notice::jeton PO indisponible ce lancement : les autres contournements restent utilisés"
+          fi
+
+      # Autre adresse internet pour YouTube, sans proxy ni cookies : Cloudflare WARP (gratuit, sans compte), en mode
+      # « proxy local » : seul yt-dlp passe par là (Google Drive et GitHub restent en direct). Jamais bloquant.
+      - name: Changer d'adresse internet pour YouTube (Cloudflare WARP) — automatique, jamais bloquant
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          set -o pipefail
+          K=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          curl -fsSL --retry 3 https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output "$K"
+          echo "deb [signed-by=$K] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null
+          sudo timeout 120 apt-get update -qq -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/cloudflare-client.list -o Dir::Etc::sourceparts=- || true
+          sudo timeout 180 apt-get install -y -qq --no-install-recommends cloudflare-warp
+          for i in 1 2 3 4 5; do warp-cli --accept-tos status >/dev/null 2>&1 && break; sleep 3; done
+          warp-cli --accept-tos registration new >/dev/null 2>&1 || warp-cli --accept-tos register >/dev/null 2>&1 || true
+          warp-cli --accept-tos mode proxy >/dev/null 2>&1 || warp-cli --accept-tos set-mode proxy >/dev/null 2>&1 || true
+          warp-cli --accept-tos connect >/dev/null 2>&1 || true
+          for i in $(seq 1 15); do
+            if curl -s --max-time 10 -x socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep -q '^warp=on'; then
+              echo "WARP_PROXY=socks5://127.0.0.1:40000" >> "$GITHUB_ENV"; echo "Cloudflare WARP : prêt (YouTube voit une autre adresse)"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::notice::Cloudflare WARP indisponible ce lancement : les autres contournements restent utilisés"
+
       # Toi qui écoutes pendant un extrait : mesure de ta bouche (vrais moments bouche fermée). MediaPipe dans SON
       # environnement (il apporte sa propre version d'OpenCV, qui ne doit jamais remplacer celle du montage).
       # Jamais bloquant : sans lui, image de toi fixe pendant l'extrait (jamais une bouche qui bat).
@@ -425,6 +467,7 @@ jobs:
           name: montage-final
           path: |
             output/A-PUBLIER-*.mp4
+            output/A-PUBLIER-*.jpg
             output/pour-les-Shorts-*.mp4
             output/montage-final.mp4
             output/PLAN.md

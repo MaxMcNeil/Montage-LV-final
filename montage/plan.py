@@ -33,6 +33,9 @@ Décide :
 1. "hook" : une phrase d'accroche de 4 à 9 mots affichée pendant les 3 premières secondes, fidèle au propos, qui
    donne envie de rester (question ou enjeu), pas de mensonge.
 2. "title" : titre YouTube conseillé (max 70 caractères). "description" : 2 phrases pour la description YouTube.
+   "miniature" : le texte de la miniature YouTube, 2 à 4 mots, choc et provocateur mais fidèle au propos (aucun
+   mensonge), lisible en tout petit, différent du titre. "miniature_s" : numéro de la phrase où l'auteur est le plus
+   expressif / indigné (son visage sera pris à ce moment-là).
 3. "chapters" : {chapters_rule} — [{{"s": numéro de la 1re phrase, "title": "2 à 5 mots"}}]. La 1re commence à la phrase 0.
 4. "visuals" : ce qui apparaît À CÔTÉ de l'auteur pendant qu'il parle. UNIQUEMENT quand ce qui est dit l'appelle
    précisément (un nom prononcé, un lieu, une institution, un chiffre, un article de presse évoqué).
@@ -78,7 +81,7 @@ Décide :
    [{{"s": numéro, "words": ["mot", "mot"]}}] (une vingtaine au maximum).
 8. "outro" : une courte phrase de fin (max 8 mots) qui remercie et invite à s'abonner, dans le ton de la chaîne.
 
-Réponds en JSON : {{"hook", "title", "description", "chapters", "visuals", "inserts", "press", "emphasis", "outro"}}."""
+Réponds en JSON : {{"hook", "title", "description", "miniature", "miniature_s", "chapters", "visuals", "inserts", "press", "emphasis", "outro"}}."""
 
 
 def video_lines(sents: list, budget: int = 7000) -> str:
@@ -184,6 +187,8 @@ def clean(j: dict, sents: list, att: list) -> dict:
     ok = lambda i: i is not None and 0 <= i < n  # noqa: E731
     out = {"hook": str(j.get("hook") or "").strip()[:90], "title": str(j.get("title") or "").strip()[:100],
            "description": str(j.get("description") or "").strip()[:600], "outro": str(j.get("outro") or "").strip()[:80],
+           "miniature": str(j.get("miniature") or "").strip().strip('"«»')[:60],
+           "miniature_s": _int(j.get("miniature_s")) if ok(_int(j.get("miniature_s"))) else None,
            "chapters": [], "visuals": [], "inserts": [], "press": [], "emphasis": {}}
     seen = set()
     for c in j.get("chapters") or []:

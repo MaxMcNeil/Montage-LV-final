@@ -48,6 +48,11 @@ if [ -s output/montage-shorts-vertical.mp4 ]; then
   EXTRA=("output/$SNAME")
   MBV=$(( $(stat -c %s "output/$SNAME") / 1048576 )); [ "$MBV" -gt "$MB" ] && MB=$MBV
 fi
+# miniature YouTube (faite avec le montage, sans demande d'IA en plus) : à côté de la vidéo
+MINI=""
+if [ -s output/miniature.jpg ]; then
+  MINI="A-PUBLIER-montage-${BASE:-video}-MINIATURE.jpg"; cp output/miniature.jpg "output/$MINI"; EXTRA+=("output/$MINI")
+fi
 
 for t in ${CONSUMED:-}; do  # releases de pièces jointes utilisées : gardées (pour relancer), marquées ✅
   bash scripts/release-status.sh "$t" ok "pièces jointes utilisées par le montage du $(date -u +%d/%m/%Y) — réutilisables en écrivant « $t » dans le champ pieces_jointes" || true
@@ -71,6 +76,7 @@ if [ -n "${RCLONE_CONF:-}" ]; then
       R=$(rclone size "$DEST_DIR/$NAME" --json 2>/dev/null | python3 -c 'import sys,json;print(json.load(sys.stdin)["bytes"])' 2>/dev/null || echo 0)
       if [ "$L" = "$R" ]; then
         rclone copyto output/PLAN.md "$DEST_DIR/${NAME%.mp4}-PLAN.md" -q || true
+        [ -n "$MINI" ] && { rclone copyto "output/$MINI" "$DEST_DIR/$MINI" -q || echo "::warning::Copie Google Drive de la miniature impossible"; }
         OU+=("Google Drive \`$DEST_DIR/$NAME\`")
         if [ "$SNAME" != "$NAME" ]; then
           rclone copyto "output/$SNAME" "$DEST_DIR/$SNAME" --retries 5 --drive-chunk-size 64M -q \

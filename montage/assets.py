@@ -482,6 +482,9 @@ def download_section(url: str, a: float, b: float, dest: Path) -> Path | None:
     variants = [[]]
     if "youtu" in url:
         variants += [["--extractor-args", "youtube:player_client=tv"], ["--extractor-args", "youtube:player_client=mweb"]]
+        warp = os.environ.get("WARP_PROXY")   # Cloudflare WARP (préparé par le workflow) : YouTube voit une autre adresse
+        if warp:
+            variants += [["--proxy", warp], ["--proxy", warp, "--extractor-args", "youtube:player_client=tv"]]
     last = "?"
     for v in variants:
         for f in dest.parent.glob(dest.name + ".*"):

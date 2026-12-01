@@ -928,9 +928,67 @@ def main(argv=None) -> int:
             log.warning("pack d'animations impossible : %s", e)
             brand.setdefault("notes", []).append(f"⚠ pack d'animations impossible ({type(e).__name__}) : vidéo normale gardée")
     brand["why"] = chaine_why
+    # 10) miniature YouTube : texte et moment fort tirés du MÊME plan IA (aucune demande en plus) — jamais bloquant
+    try:
+        plan["_miniature_note"] = _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand)
+    except Exception as e:  # noqa: BLE001
+        log.warning("miniature impossible : %s", e)
+        plan["_miniature_note"] = f"⚠ miniature non faite ({type(e).__name__})"
     write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, chap_times, ai, lot_info, qc, pause_stats,
                  kw_info, rythme_info, brand=brand, press_info=press_info, voice_info=voice_info, audio_note=audio_note)
     return 0
+
+
+def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand) -> str:
+    """Miniature : toi au moment le plus fort (sauf en arabe) + image du sujet + texte du plan. Zéro requête IA."""
+    from PIL import Image
+    from . import miniature as MI
+    wd = work / "miniature"
+    wd.mkdir(parents=True, exist_ok=True)
+    text = plan.get("miniature") or ""
+    if not text:   # IA muette sur ce champ : l'accroche ou le titre, raccourcis (jamais de demande en plus)
+        base = plan.get("hook") or plan.get("title") or ""
+        text = " ".join(base.split()[:5])
+    # moments où te prendre : la phrase choisie par l'IA (plusieurs images), puis les phrases clés, puis toute la vidéo
+    times = []
+    s_ = plan.get("miniature_s")
+    if isinstance(s_, int) and 0 <= s_ < len(sents):
+        a_, b_ = sents[s_]["t0"], sents[s_]["t1"]
+        times += [a_ + (b_ - a_) * k / 6 for k in range(1, 6)]
+    for s_ in list((plan.get("emphasis") or {}).keys())[:6]:
+        if isinstance(s_, int) and 0 <= s_ < len(sents):
+            times.append((sents[s_]["t0"] + sents[s_]["t1"]) / 2)
+    if sents:
+        times += [sents[i]["t0"] + 0.6 for i in range(0, len(sents), max(1, len(sents) // 6))]
+    by_id = {x["id"]: x for x in att}
+    subject = None
+    # image du sujet : le passage choc (vidéo jointe / commentée), sinon ta photo jointe, sinon rien
+    cands = []
+    if opener:
+        x_ = by_id.get(opener.get("attachment"))
+        if x_ and opener.get("clip"):
+            cands.append((Path(x_["path"]), sum(opener["clip"]) / 2))
+        elif opener.get("video"):
+            cands.append((Path(opener["video"]), 3.0))
+    if com_info and com_info.get("video"):
+        x_ = next((x for x in att if x["name"] == com_info["video"]), None)
+        if x_:
+            cands.append((Path(x_["path"]), min(5.0, (x_.get("duration") or 10) / 3)))
+    for p_, t_ in cands:
+        f_ = MI._frame(p_, t_, wd / "sujet.jpg")
+        if f_:
+            subject = Image.open(f_).convert("RGB")
+            break
+    if subject is None:
+        img = next((x for x in att if x["kind"] == "image" and not x["name"].lower().startswith("moi")), None)
+        if img:
+            try:
+                subject = Image.open(img["path"]).convert("RGB")
+            except OSError:
+                subject = None
+    note = MI.make(outd / "miniature.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"))
+    log.info("Miniature : %s", note)
+    return note
 
 
 def _search_detail(res: dict, soc_clips: list) -> str:
@@ -1766,6 +1824,10 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
         L.append(f"\n## Pour YouTube\n**Titre conseillé** : {plan['title']}\n")
         if plan.get("description"):
             L.append(plan["description"] + "\n")
+    if plan.get("_miniature_note"):
+        L.append(f"**Miniature** : {plan['_miniature_note']}"
+                 + ("" if plan["_miniature_note"].startswith("⚠") else " → fichier « …-MINIATURE.jpg » à côté de la vidéo")
+                 + "\n")
     if plan.get("chapters"):
         L.append("**Chapitres** (à coller dans la description) :\n```")
         L.append("0:00 " + (plan["chapters"][0]["title"] if plan["chapters"] and plan["chapters"][0]["s"] == 0 else "Introduction"))

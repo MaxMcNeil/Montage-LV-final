@@ -73,6 +73,10 @@ if [ "$MODE" = "publier" ]; then
     echo "Version verticale pour les Shorts : $SNAME"
     MBV=$(( $(stat -c %s "output/$SNAME") / 1048576 )); [ "$MBV" -gt "$MB" ] && MB=$MBV   # la plus lourde décide
   fi
+  MINI=""   # miniature YouTube (faite avec le montage, sans demande d'IA en plus)
+  if [ -s output/miniature.jpg ]; then
+    MINI="A-PUBLIER-montage-$SAFE-MINIATURE.jpg"; cp output/miniature.jpg "output/$MINI"; EXTRA+=("output/$MINI")
+  fi
 
   echo "Ménage : sorties de chaîne de plus de 2 jours"
   gh release list --repo "$REPO" --limit 100 --json tagName,createdAt \
@@ -136,6 +140,7 @@ except Exception: print(0)')
     FID=$(rclone lsjson "$DST" --no-mimetype | python3 -c 'import sys,json;a=json.load(sys.stdin);print(a[0].get("ID","") if a else "")')
     [ -n "$FID" ] || { out artifact 1; err "identifiant Google Drive introuvable"; }
     rclone copy output/PLAN.md "$REMOTE:chaine/$CHAINE_ID" -q || true
+    [ -n "$MINI" ] && { rclone copyto "output/$MINI" "$REMOTE:chaine/$CHAINE_ID/$MINI" -q || true; }
     [ -n "$OU" ] || OU="Google Drive, dossier chaine/$CHAINE_ID (supprimé après 2 jours : télécharge-le)"
   fi
 
