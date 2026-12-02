@@ -949,16 +949,27 @@ def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand)
     if not text:   # IA muette sur ce champ : l'accroche ou le titre, raccourcis (jamais de demande en plus)
         base = plan.get("hook") or plan.get("title") or ""
         text = " ".join(base.split()[:5])
-    # moments où te prendre : la phrase choisie par l'IA (plusieurs images), puis les phrases clés, puis toute la vidéo
+    # moments où te prendre : PENDANT TES SILENCES (bouche fermée, tu regardes la caméra), d'abord juste après ta
+    # phrase la plus forte (choix de l'IA) et tes phrases clés, puis les autres silences ; la meilleure image
+    # (de face + regard caméra + nette) l'emporte. Aucun silence assez long : en dernier recours, pendant les phrases.
+    def _silence_apres(i):
+        if 0 <= i < len(sents) - 1:
+            a_, b_ = sents[i]["t1"], sents[i + 1]["t0"]
+            if b_ - a_ >= 0.45:
+                return [a_ + (b_ - a_) * k for k in (0.4, 0.7)]
+        return []
     times = []
     s_ = plan.get("miniature_s")
-    if isinstance(s_, int) and 0 <= s_ < len(sents):
-        a_, b_ = sents[s_]["t0"], sents[s_]["t1"]
-        times += [a_ + (b_ - a_) * k / 6 for k in range(1, 6)]
-    for s_ in list((plan.get("emphasis") or {}).keys())[:6]:
+    prio = ([s_] if isinstance(s_, int) else []) + [k for k in (plan.get("emphasis") or {}) if isinstance(k, int)][:6]
+    for i in prio:
+        times += _silence_apres(i) + _silence_apres(i - 1)
+    autres = [i for i in range(len(sents) - 1) if sents[i + 1]["t0"] - sents[i]["t1"] >= 0.45 and i not in prio]
+    for i in autres[:: max(1, len(autres) // 8)][:8]:
+        times += _silence_apres(i)
+    if len(times) < 4 and sents:   # parle sans pause : pendant les phrases, faute de mieux
         if isinstance(s_, int) and 0 <= s_ < len(sents):
-            times.append((sents[s_]["t0"] + sents[s_]["t1"]) / 2)
-    if sents:
+            a_, b_ = sents[s_]["t0"], sents[s_]["t1"]
+            times += [a_ + (b_ - a_) * k / 6 for k in range(1, 6)]
         times += [sents[i]["t0"] + 0.6 for i in range(0, len(sents), max(1, len(sents) // 6))]
     by_id = {x["id"]: x for x in att}
     subject = None

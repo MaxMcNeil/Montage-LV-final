@@ -3,7 +3,8 @@
 Le texte (2 à 4 mots) et le moment où tu es le plus expressif viennent de la MÊME réponse de l'IA que le titre et la
 description (plan éditorial) : zéro requête supplémentaire, tes quotas ne bougent pas.
 
-  - fr / it / en : TOI, image tirée de ta propre vidéo (visage net, yeux ouverts, au moment le plus fort), à droite,
+  - fr / it / en : TOI, image tirée de ta propre vidéo PENDANT UN SILENCE (bouche fermée), de face et regard dans la
+    caméra (yeux ouverts, net), de préférence juste après ton moment le plus fort, à droite,
     telle quelle (pas de contour, pas de retouche de forme) + à gauche l'image du sujet (passage choc de la vidéo
     jointe / commentée, sinon ta photo jointe, sinon une photo de la vidéo) assombrie + texte choc.
   - ar (Gulf think-tank) : JAMAIS ta photo — image du sujet en plein cadre + texte arabe.
@@ -33,8 +34,22 @@ def _frame(video: Path, t: float, dest: Path) -> Path | None:
     return dest if dest.exists() and dest.stat().st_size > 2000 else None
 
 
+def _regard(eye) -> tuple[float, float]:
+    """Position de la pupille dans l'œil (-1..1 en x et y ; 0,0 = regard droit dans la caméra)."""
+    import numpy as np
+    e = eye[eye.shape[0] // 4: eye.shape[0] * 3 // 4 + 1, :]          # sans sourcil ni cernes
+    if e.size < 20:
+        return 1.0, 1.0
+    seuil = np.percentile(e, 12)
+    ys, xs = np.nonzero(e <= seuil)
+    if len(xs) < 3:
+        return 1.0, 1.0
+    return (float(xs.mean()) / max(1, e.shape[1] - 1)) * 2 - 1, (float(ys.mean()) / max(1, e.shape[0] - 1)) * 2 - 1
+
+
 def _face_score(path: Path):
-    """(score, boîte du visage) — visage le plus grand, net, avec les 2 yeux ouverts de préférence."""
+    """(score, boîte du visage). Priorité : visage DE FACE (tête droite) + REGARD dans la caméra + 2 yeux ouverts,
+    puis netteté et taille. Sans les 2 yeux visibles, la note reste très basse (image prise seulement en dernier recours)."""
     import cv2
     img = cv2.imread(str(path))
     if img is None:
@@ -46,16 +61,29 @@ def _face_score(path: Path):
         return -1.0, None
     x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
     roi = g[y:y + h, x:x + w]
-    sharp = float(cv2.Laplacian(roi, cv2.CV_64F).var())
+    sharp = min(float(cv2.Laplacian(roi, cv2.CV_64F).var()), 400.0) / 400.0
     eyes = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye.xml").detectMultiScale(
         roi[: h * 6 // 10], 1.1, 5, minSize=(w // 10, w // 10))
-    score = min(sharp, 400.0) / 400.0 + (1.0 if len(eyes) >= 2 else 0.0) + 0.3 * (w / g.shape[1])
-    return score, (int(x), int(y), int(w), int(h))
+    base = sharp + 0.3 * (w / g.shape[1])
+    gauche = [e for e in eyes if e[0] + e[2] / 2 < w / 2]
+    droit = [e for e in eyes if e[0] + e[2] / 2 >= w / 2]
+    if not gauche or not droit:
+        return base, (int(x), int(y), int(w), int(h))
+    eg, ed = max(gauche, key=lambda e: e[2]), max(droit, key=lambda e: e[2])
+    # tête de face : les 2 yeux à égale distance du centre du visage et à la même hauteur
+    cg, cd = eg[0] + eg[2] / 2, ed[0] + ed[2] / 2
+    sym = 1 - min(1.0, abs((w / 2 - cg) - (cd - w / 2)) / (0.25 * w) + abs(eg[1] - ed[1]) / (0.15 * h))
+    # regard dans la caméra : pupilles au centre des 2 yeux, et dans le même sens (pas de faux positif)
+    rg = _regard(roi[eg[1]:eg[1] + eg[3], eg[0]:eg[0] + eg[2]])
+    rd = _regard(roi[ed[1]:ed[1] + ed[3], ed[0]:ed[0] + ed[2]])
+    ecart = (abs(rg[0]) + abs(rd[0])) / 2 + 0.5 * (abs(rg[1]) + abs(rd[1])) / 2
+    face_cam = max(0.0, 1 - ecart / 0.6)
+    return base + 2.0 + 2.0 * max(0.0, sym) + 3.0 * face_cam, (int(x), int(y), int(w), int(h))
 
 
 def _best_me(src: Path, times: list, work: Path):
     best = (-1.0, None, None)
-    for k, t in enumerate(times[:18]):
+    for k, t in enumerate(times[:30]):
         f = _frame(src, t, work / f"moi_{k}.jpg")
         if not f:
             continue
@@ -103,9 +131,9 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
         if f is not None:
             im = Image.open(f).convert("RGB")
             x, y, w, h = box
-            ch = min(im.height, int(h * 2.7))                       # tête + haut des épaules (visage bien grand)
+            ch = min(im.height, int(h * 1.75))                      # PORTRAIT : visage + cou (ni thorax ni ventre)
             cw = min(im.width, int(ch * 0.82))
-            cx, cy = x + w // 2, y + int(h * 1.0)
+            cx, cy = x + w // 2, y + int(h * 0.58)
             l = max(0, min(im.width - cw, cx - cw // 2))
             t = max(0, min(im.height - ch, cy - ch // 2))
             me = im.crop((l, t, l + cw, t + ch))
