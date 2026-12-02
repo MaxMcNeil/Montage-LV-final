@@ -50,6 +50,14 @@ article() { # nom url
      && [ "$(taille "$f")" -gt 30000 ]; then
     if page_erreur "$f"; then bloque=1; else bon "$1.jpg" "capture article" "$2"; return; fi
   fi
+  # 1b) navigateur DISCRET (obscura) : passe là où les sites bloquent les robots ; même contrôle « page bloquée »
+  if command -v obscura >/dev/null && timeout 100 obscura fetch "$2" --stealth --timeout 60 --screenshot "$f.png" -q >/dev/null 2>&1 \
+     && ffmpeg -loglevel error -y -i "$f.png" -vf "scale=1280:-2,crop=1280:'min(ih,1500)':0:0" -q:v 3 "$f" \
+     && [ "$(taille "$f")" -gt 30000 ]; then
+    rm -f "$f.png"
+    if page_erreur "$f"; then bloque=1; else bon "$1.jpg" "capture article (navigateur discret)" "$2"; return; fi
+  fi
+  rm -f "$f.png"
   # 2) services de capture en ligne (sans navigateur)
   enc=$(jq -rn --arg u "$2" '$u|@uri')
   for i in 1 2 3 4 5 6 7 8; do   # la capture est générée en quelques secondes
