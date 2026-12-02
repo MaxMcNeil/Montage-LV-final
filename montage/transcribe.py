@@ -113,7 +113,7 @@ def _groq(mp3: Path, lang: str | None):
                 continue
             if r.status_code != 200:
                 low = r.text.lower()
-                if r.status_code in (400, 404) and "model" in low and re.search(r"decommission|not found|does not exist|"
+                if r.status_code == 410 or r.status_code in (400, 404) and "model" in low and re.search(r"decommission|not found|does not exist|"
                                                                                  r"not supported|deprecated", low):
                     log.warning("Groq : modèle %s retiré → modèle suivant", model)
                     _groq_bad_models.add(model)

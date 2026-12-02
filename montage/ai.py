@@ -119,7 +119,7 @@ class _MiniGemini:
                 last = f"HTTP {r.status_code} {r.text[:120]}"
                 # écarté pour le run : modèle introuvable/refusé à CETTE clé, ou quota du JOUR ; une limite par minute
                 # (429 sans « per day ») est passagère : ni la clé ni le modèle ne sont condamnés
-                if r.status_code in (404, 400, 403) or (r.status_code == 429 and re.search(
+                if r.status_code in (404, 410, 400, 403) or (r.status_code == 429 and re.search(
                         r"per ?day|perday|daily", r.text, re.I)):
                     self.dead.add((k, m))
                 elif r.status_code == 429:
@@ -161,7 +161,7 @@ class _MiniGroq:
                         last = str(e)
                         continue
                 last = f"HTTP {r.status_code} {r.text[:120]}"
-                if r.status_code in (400, 404) and re.search(r"model|terms acceptance|decommission", r.text, re.I) \
+                if r.status_code == 410 or r.status_code in (400, 404) and re.search(r"model|terms acceptance|decommission", r.text, re.I) \
                         or (r.status_code == 429 and re.search(r"per ?day|daily|tpd|rpd", r.text, re.I)):
                     self.morts.add((k, mod))      # retiré, réservé ou quota du jour de CE modèle : plus réessayé
         raise RuntimeError(f"Groq indisponible : {last}")
