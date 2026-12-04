@@ -123,6 +123,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       go: ${{ steps.t.outputs.go }}
+    env:
+      COUT_IA_JSON: /tmp/cout-ia.json
     steps:
       - uses: actions/checkout@v5
         with:
@@ -133,6 +135,15 @@ jobs:
           REPO: ${{ github.repository }}
           EVENT_TAG: ${{ github.event.release.tag_name }}
         run: python3 scripts/fetch_inputs.py tri
+      - name: Garder le coût IA du run (tableau de bord YouTube → coûts vs revenus)
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: cout-ia-${{ github.job }}
+          path: /tmp/cout-ia.json
+          if-no-files-found: ignore
+          retention-days: 90
 
   montage:
     needs: tri
@@ -146,6 +157,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     env:
+      COUT_IA_JSON: /tmp/cout-ia.json
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       SRC_TAG: ${{ github.event.release.tag_name }}
@@ -481,6 +493,15 @@ jobs:
           SRC_TAG: ${{ steps.fetch.outputs.tag || github.event.release.tag_name }}
         run: |
           bash scripts/release-status.sh "$SRC_TAG" fail "voir l'erreur : [journal du run](https://github.com/$REPO/actions/runs/${{ github.run_id }})"
+      - name: Garder le coût IA du run (tableau de bord YouTube → coûts vs revenus)
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: cout-ia-${{ github.job }}
+          path: /tmp/cout-ia.json
+          if-no-files-found: ignore
+          retention-days: 90
 
   # 🔗 CHAÎNE : job séparé et léger. S'il échoue (jeton, réseau…), « Re-run failed jobs » ne refait QUE ce lancement,
   # pas le montage. Le dossier montage-joints n'est vidé qu'ici, une fois les Shorts lancés.
