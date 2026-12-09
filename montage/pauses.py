@@ -45,8 +45,18 @@ def quiet_intervals(src: Path, work: Path, min_len: float = 0.4) -> list[tuple[f
         return []
     rms = np.sqrt(np.mean(x[:n * HOP].reshape(n, HOP) ** 2, axis=1) + 1e-12)
     db = 20 * np.log10(rms + 1e-9)
-    floor = float(np.percentile(db, 10))
     speech = float(np.percentile(db, 90))
+    # BRUIT DE FOND RÉEL : une vidéo passée par le fond vert, TikTok ou un « noise gate » contient des passages de silence
+    # NUMÉRIQUE (−100 dB). Les prendre pour le bruit de fond plaçait le seuil vers −76 dB : tes vraies pauses (souffle,
+    # pièce, ≈ −60 dB) n'étaient plus vues comme des silences et n'étaient pas coupées (vu le 07/12 : bruit de fond
+    # « −101 dB », 5 coupes seulement). Le bruit de fond est donc mesuré hors silence numérique, et jamais à plus de
+    # 50 dB sous ta voix.
+    vivant = db[db > -90]
+    floor_brut = float(np.percentile(db, 10))
+    floor = float(np.percentile(vivant, 10)) if vivant.size > 50 else floor_brut
+    floor = max(floor, speech - 50)
+    if floor_brut < floor - 15:
+        log.info("Silences : silence numérique détecté (%.0f dB) — bruit de fond réel retenu : %.0f dB", floor_brut, floor)
     if speech - floor < 10:          # son trop uniforme : impossible de distinguer silence et parole sans risque
         log.info("Silences : contraste son trop faible (%.0f dB), détection adaptative désactivée", speech - floor)
         out = []
