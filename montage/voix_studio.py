@@ -40,7 +40,12 @@ def _noise_profile(work: Path) -> tuple[float | None, float | None]:
         return None, None
     if db.size < 100:
         return None, None
-    return float(np.percentile(db, 10)), float(np.percentile(db, 90))
+    voix = float(np.percentile(db, 90))
+    # silence NUMÉRIQUE (fond vert, TikTok, noise gate) ignoré : sinon la pièce paraissait « déjà silencieuse » et le
+    # débruitage n'était jamais appliqué au souffle réel de tes pauses (même correctif que la détection des silences)
+    vivant = db[db > -90]
+    fond = float(np.percentile(vivant, 10)) if vivant.size > 50 else float(np.percentile(db, 10))
+    return max(fond, voix - 50), voix
 
 
 def chain(noise: float | None, voice: float | None) -> tuple[str, str]:
