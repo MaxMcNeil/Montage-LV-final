@@ -77,6 +77,10 @@ if [ "$MODE" = "publier" ]; then
   if [ -s output/miniature.jpg ]; then
     MINI="A-PUBLIER-montage-$SAFE-MINIATURE.jpg"; cp output/miniature.jpg "output/$MINI"; EXTRA+=("output/$MINI")
   fi
+  MINI_V=""   # miniature VERTICALE (direct vertical / Shorts), quand une version verticale existe
+  if [ -s output/miniature-verticale.jpg ]; then
+    MINI_V="A-PUBLIER-montage-$SAFE-MINIATURE-VERTICALE.jpg"; cp output/miniature-verticale.jpg "output/$MINI_V"; EXTRA+=("output/$MINI_V")
+  fi
 
   echo "Ménage : sorties de chaîne de plus de 2 jours"
   gh release list --repo "$REPO" --limit 100 --json tagName,createdAt \
@@ -141,6 +145,7 @@ except Exception: print(0)')
     [ -n "$FID" ] || { out artifact 1; err "identifiant Google Drive introuvable"; }
     rclone copy output/PLAN.md "$REMOTE:chaine/$CHAINE_ID" -q || true
     [ -n "$MINI" ] && { rclone copyto "output/$MINI" "$REMOTE:chaine/$CHAINE_ID/$MINI" -q || true; }
+    [ -n "$MINI_V" ] && { rclone copyto "output/$MINI_V" "$REMOTE:chaine/$CHAINE_ID/$MINI_V" -q || true; }
     [ -n "$OU" ] || OU="Google Drive, dossier chaine/$CHAINE_ID (supprimé après 2 jours : télécharge-le)"
   fi
 

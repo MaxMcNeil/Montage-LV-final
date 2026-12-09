@@ -930,7 +930,8 @@ def main(argv=None) -> int:
     brand["why"] = chaine_why
     # 10) miniature YouTube : texte et moment fort tirés du MÊME plan IA (aucune demande en plus) — jamais bloquant
     try:
-        plan["_miniature_note"] = _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand)
+        vert = info.get("out_orient") == "v" or opts.get("deux_formats") == "oui"
+        plan["_miniature_note"] = _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand, vert)
     except Exception as e:  # noqa: BLE001
         log.warning("miniature impossible : %s", e)
         plan["_miniature_note"] = f"⚠ miniature non faite ({type(e).__name__})"
@@ -939,7 +940,7 @@ def main(argv=None) -> int:
     return 0
 
 
-def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand) -> str:
+def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand, vertical=False) -> str:
     """Miniature : toi au moment le plus fort (sauf en arabe) + image du sujet + texte du plan. Zéro requête IA."""
     from PIL import Image
     from . import miniature as MI
@@ -999,6 +1000,13 @@ def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand)
                 subject = None
     note = MI.make(outd / "miniature.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"))
     log.info("Miniature : %s", note)
+    if vertical:   # une version verticale existe (direct vertical, Shorts) : sa propre miniature, même texte, même image de toi
+        try:
+            nv = MI.make(outd / "miniature-verticale.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), fmt="v")
+        except Exception as e:  # noqa: BLE001 - jamais bloquant
+            nv = f"⚠ miniature verticale non faite ({type(e).__name__})"
+        log.info("Miniature : %s", nv)
+        note += " · " + nv
     return note
 
 
