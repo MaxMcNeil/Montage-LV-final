@@ -53,9 +53,9 @@ MINI=""
 if [ -s output/miniature.jpg ]; then
   MINI="A-PUBLIER-montage-${BASE:-video}-MINIATURE.jpg"; cp output/miniature.jpg "output/$MINI"; EXTRA+=("output/$MINI")
 fi
-MINI_V=""   # miniature VERTICALE (direct vertical / Shorts), quand une version verticale existe
-if [ -s output/miniature-verticale.jpg ]; then
-  MINI_V="A-PUBLIER-montage-${BASE:-video}-MINIATURE-VERTICALE.jpg"; cp output/miniature-verticale.jpg "output/$MINI_V"; EXTRA+=("output/$MINI_V")
+MINI_V=""   # miniature du DIRECT (16:9, pour le direct vertical), quand une version verticale existe
+if [ -s output/miniature-direct.jpg ]; then
+  MINI_V="A-PUBLIER-montage-${BASE:-video}-MINIATURE-DIRECT.jpg"; cp output/miniature-direct.jpg "output/$MINI_V"; EXTRA+=("output/$MINI_V")
 fi
 
 for t in ${CONSUMED:-}; do  # releases de pièces jointes utilisées : gardées (pour relancer), marquées ✅
@@ -81,7 +81,7 @@ if [ -n "${RCLONE_CONF:-}" ]; then
       if [ "$L" = "$R" ]; then
         rclone copyto output/PLAN.md "$DEST_DIR/${NAME%.mp4}-PLAN.md" -q || true
         [ -n "$MINI" ] && { rclone copyto "output/$MINI" "$DEST_DIR/$MINI" -q || echo "::warning::Copie Google Drive de la miniature impossible"; }
-        [ -n "$MINI_V" ] && { rclone copyto "output/$MINI_V" "$DEST_DIR/$MINI_V" -q || echo "::warning::Copie Google Drive de la miniature verticale impossible"; }
+        [ -n "$MINI_V" ] && { rclone copyto "output/$MINI_V" "$DEST_DIR/$MINI_V" -q || echo "::warning::Copie Google Drive de la miniature du direct impossible"; }
         OU+=("Google Drive \`$DEST_DIR/$NAME\`")
         if [ "$SNAME" != "$NAME" ]; then
           rclone copyto "output/$SNAME" "$DEST_DIR/$SNAME" --retries 5 --drive-chunk-size 64M -q \

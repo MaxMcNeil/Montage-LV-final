@@ -77,9 +77,9 @@ if [ "$MODE" = "publier" ]; then
   if [ -s output/miniature.jpg ]; then
     MINI="A-PUBLIER-montage-$SAFE-MINIATURE.jpg"; cp output/miniature.jpg "output/$MINI"; EXTRA+=("output/$MINI")
   fi
-  MINI_V=""   # miniature VERTICALE (direct vertical / Shorts), quand une version verticale existe
-  if [ -s output/miniature-verticale.jpg ]; then
-    MINI_V="A-PUBLIER-montage-$SAFE-MINIATURE-VERTICALE.jpg"; cp output/miniature-verticale.jpg "output/$MINI_V"; EXTRA+=("output/$MINI_V")
+  MINI_V=""   # miniature du DIRECT (16:9, pour le direct vertical), quand une version verticale existe
+  if [ -s output/miniature-direct.jpg ]; then
+    MINI_V="A-PUBLIER-montage-$SAFE-MINIATURE-DIRECT.jpg"; cp output/miniature-direct.jpg "output/$MINI_V"; EXTRA+=("output/$MINI_V")
   fi
 
   echo "Ménage : sorties de chaîne de plus de 2 jours"

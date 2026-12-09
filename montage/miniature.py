@@ -1,7 +1,8 @@
 """Miniatures YouTube fabriquées avec le montage — AUCUNE demande d'IA en plus.
   - HORIZONTALE 1280 x 720 : vidéo / première horizontale (toujours) ;
-  - VERTICALE 1080 x 1920 : dès qu'une version verticale existe (direct vertical, Shorts) — même texte, même image de
-    toi, mise en page pensée pour l'écran du téléphone (texte en haut, toi en bas, jamais sous l'interface YouTube).
+  - DIRECT 1280 x 720 : dès qu'une version verticale existe (elle part en direct vertical) — une miniature YouTube est
+    TOUJOURS en 16:9, même pour un direct vertical. Différente de celle de la première : autre image de toi (2e meilleur
+    moment), mise en page inversée (toi à gauche, texte à droite) et bandeau rouge « EN DIRECT » (« مباشر » en arabe).
 
 Le texte (2 à 4 mots) et le moment où tu es le plus expressif viennent de la MÊME réponse de l'IA que le titre et la
 description (plan éditorial) : zéro requête supplémentaire, tes quotas ne bougent pas.
@@ -87,25 +88,29 @@ def _face_score(path: Path):
 _ME_CACHE: dict = {}
 
 
-def _best_me(src: Path, times: list, work: Path):
+def _best_me(src: Path, times: list, work: Path, rank: int = 0):
+    """Le meilleur moment de toi (rank 0), ou le suivant (rank 1, pour la miniature du direct) — sinon le meilleur."""
     key = (str(src), tuple(round(float(t), 2) for t in times[:30]))
-    if key in _ME_CACHE:
-        return _ME_CACHE[key]
-    r = _best_me_calc(src, times, work)
-    _ME_CACHE[key] = r
-    return r
+    if key not in _ME_CACHE:
+        _ME_CACHE[key] = _best_me_calc(src, times, work)
+    ranked = _ME_CACHE[key]
+    if not ranked:
+        return None, None
+    return ranked[min(rank, len(ranked) - 1)]
 
 
-def _best_me_calc(src: Path, times: list, work: Path):
-    best = (-1.0, None, None)
+def _best_me_calc(src: Path, times: list, work: Path) -> list:
+    res = []
     for k, t in enumerate(times[:30]):
         f = _frame(src, t, work / f"moi_{k}.jpg")
         if not f:
             continue
         sc, box = _face_score(f)
-        if sc > best[0]:
-            best = (sc, f, box)
-    return best[1], best[2]
+        if box is not None:
+            res.append((sc, f, box))
+    res.sort(key=lambda r: -r[0])
+    good = [r for r in res if r[0] >= res[0][0] - abs(res[0][0]) * 0.2] if res else []   # 2e choix seulement s'il est presque aussi bon
+    return [(f, box) for _, f, box in good]
 
 
 def _cover(im: Image.Image, w: int, h: int) -> Image.Image:
@@ -132,9 +137,9 @@ def _text(d: ImageDraw.ImageDraw, text: str, box, rtl_ok: bool, center: bool = F
 
 def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_times: list,
          subject: Image.Image | None, logo: Image.Image | None, fmt: str = "h") -> str:
-    """Fabrique la miniature (fmt « h » 1280×720, « v » 1080×1920). Renvoie une phrase pour PLAN.md (⚠ si rien fait)."""
-    if fmt == "v":
-        return _make_v(out_path, work, lang, text, src, me_times, subject, logo)
+    """Fabrique la miniature 1280×720 : fmt « h » (première / vidéo) ou « direct » (direct vertical : autre image de toi,
+    toi à gauche, bandeau EN DIRECT). Renvoie une phrase pour PLAN.md (⚠ si rien fait)."""
+    live = fmt == "direct"
     work.mkdir(parents=True, exist_ok=True)
     text = " ".join((text or "").split())
     if not text:
@@ -144,7 +149,7 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
         canvas.paste(_cover(subject, W, H).filter(ImageFilter.GaussianBlur(1.2)), (0, 0))
     me = None
     if lang != "ar" and src is not None:
-        f, box = _best_me(src, me_times, work)
+        f, box = _best_me(src, me_times, work, rank=1 if live else 0)
         if f is not None:
             im = Image.open(f).convert("RGB")
             x, y, w, h = box
@@ -156,11 +161,12 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
             me = im.crop((l, t, l + cw, t + ch))
             me = me.resize((int(me.width * H / me.height), H), Image.LANCZOS)
     rtl = lang == "ar"
+    left_me = live and me is not None                                # direct : toi à gauche, texte à droite
     # assombrir côté texte : lisible sur n'importe quelle image
     shade = Image.new("L", (W, H), 0)
     sd = ImageDraw.Draw(shade)
     for xx in range(W):
-        k = xx / W if not rtl else 1 - xx / W
+        k = xx / W if not (rtl or left_me) else 1 - xx / W
         sd.line([(xx, 0), (xx, H)], fill=int(215 - 120 * k) if subject is not None else 0)
     canvas = Image.composite(Image.new("RGB", (W, H), (5, 8, 18)), canvas, shade)
     text_box = (60, 70, W - 120, H - 140)
@@ -169,91 +175,41 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
         me = me.crop(((me.width - mw) // 2, 0, (me.width - mw) // 2 + mw, H))
         m = Image.new("L", (mw, H), 255)
         md = ImageDraw.Draw(m)
-        for xx in range(min(90, mw)):                               # fondu doux à gauche (aucun contour tracé)
-            md.line([(xx, 0), (xx, H)], fill=int(255 * xx / 90))
-        canvas.paste(me, (W - mw, 0), m)
-        text_box = (50, 60, W - mw - 70, H - 120)
-    if logo is not None:   # en haut à gauche (en bas à droite, YouTube affiche la durée)
+        for xx in range(min(90, mw)):                               # fondu doux côté texte (aucun contour tracé)
+            v = int(255 * xx / 90)
+            md.line([(mw - 1 - xx, 0), (mw - 1 - xx, H)] if left_me else [(xx, 0), (xx, H)], fill=v)
+        canvas.paste(me, (0, 0) if left_me else (W - mw, 0), m)
+        text_box = (mw + 50, 60, W - mw - 90, H - 120) if left_me else (50, 60, W - mw - 70, H - 120)
+    x0 = text_box[0]
+    top = 24
+    if logo is not None:   # en haut, côté texte (en bas à droite, YouTube affiche la durée / « EN DIRECT »)
         lg = logo.convert("RGBA")
         lg.thumbnail((104, 104), Image.LANCZOS)
-        canvas.paste(lg, (28, 24), lg)
-        x0, y0, bw, bh = text_box
-        text_box = (x0, max(y0, 24 + lg.height + 16), bw, y0 + bh - max(y0, 24 + lg.height + 16))
+        canvas.paste(lg, (x0 - 22 if left_me else 28, 24), lg)
+        top = 24 + lg.height + 16
     d = ImageDraw.Draw(canvas)
+    if live:               # bandeau rouge « EN DIRECT » sous le logo, côté texte
+        lab = "مباشر" if rtl else "EN DIRECT"
+        fb = _font("sans", 46, True, lab)
+        tw = d.textlength(_shape(lab), font=fb, **_kw(lab))
+        bw_ = tw + 44 + 36                                     # place pour le point blanc (dessiné, pas un caractère)
+        bx = (W - 40 - bw_) if (rtl and me is None) else (x0 - 22 if left_me else 28)
+        d.rounded_rectangle((bx, top, bx + bw_, top + 70), radius=12, fill=(214, 20, 32))
+        d.ellipse((bx + 20, top + 25, bx + 40, top + 45), fill=(255, 255, 255))
+        tb = d.textbbox((0, 0), _shape(lab), font=fb, **_kw(lab))
+        d.text((bx + 56, top + 35 - (tb[1] + tb[3]) / 2), _shape(lab), font=fb, fill=(255, 255, 255), **_kw(lab))
+        top += 70 + 18
+    if top > 24:
+        x0_, y0, bw, bh = text_box
+        text_box = (x0_, max(y0, top), bw, y0 + bh - max(y0, top))
     _text(d, text, text_box, rtl)
     canvas.save(out_path, "JPEG", quality=92)
-    who = "toi + " if me is not None else ""
-    what = "image du sujet" if subject is not None else "fond uni"
-    note = f"miniature 1280×720 ({who}{what}) — texte « {text} »"
-    if lang != "ar" and me is None:
-        note += " — ⚠ ton visage n'a pas été trouvé net dans la vidéo"
-    return note
-
-
-def _portrait(src: Path | None, me_times: list, work: Path, lang: str):
-    """Ton portrait (visage + cou, de face, regard caméra, pendant un silence) — jamais en arabe."""
-    if lang == "ar" or src is None:
-        return None
-    f, box = _best_me(src, me_times, work)
-    if f is None:
-        return None
-    im = Image.open(f).convert("RGB")
-    x, y, w, h = box
-    ch = min(im.height, int(h * 1.75))
-    cw = min(im.width, int(ch * 0.82))
-    cx, cy = x + w // 2, y + int(h * 0.58)
-    l = max(0, min(im.width - cw, cx - cw // 2))
-    t = max(0, min(im.height - ch, cy - ch // 2))
-    return im.crop((l, t, l + cw, t + ch))
-
-
-def _make_v(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_times: list,
-            subject: Image.Image | None, logo: Image.Image | None) -> str:
-    """Miniature VERTICALE 1080×1920 (direct vertical / Shorts) : texte en haut, toi en bas (sauf en arabe), sujet au fond.
-    Rien d'important dans les 240 px du bas ni sur le bord droit (boutons et titre de YouTube)."""
-    VW, VH = 1080, 1920
-    text = " ".join((text or "").split())
-    if not text:
-        return "⚠ miniature verticale non faite : pas de texte"
-    canvas = Image.new("RGB", (VW, VH), C.NAVY_DEEP)
-    if subject is not None:
-        canvas.paste(_cover(subject, VW, VH).filter(ImageFilter.GaussianBlur(1.6)), (0, 0))
-    # assombrir le haut (texte) puis un peu partout : lisible sur n'importe quelle image
-    shade = Image.new("L", (VW, VH), 0)
-    sd = ImageDraw.Draw(shade)
-    for yy in range(VH):
-        k = yy / VH
-        sd.line([(0, yy), (VW, yy)], fill=int(225 - 110 * k) if subject is not None else 0)
-    canvas = Image.composite(Image.new("RGB", (VW, VH), (5, 8, 18)), canvas, shade)
-    me = _portrait(src, me_times, work, lang)
-    top = 70
-    if logo is not None:
-        lg = logo.convert("RGBA")
-        lg.thumbnail((130, 130), Image.LANCZOS)
-        canvas.paste(lg, (40, 50), lg)
-        top = 50 + lg.height + 30
-    if me is not None:
-        mh = 1080                                              # toi en bas, visage bien visible, au-dessus de l'interface
-        me = me.resize((int(me.width * mh / me.height), mh), Image.LANCZOS)
-        if me.width > VW:
-            me = me.crop(((me.width - VW) // 2, 0, (me.width - VW) // 2 + VW, mh))
-        m = Image.new("L", me.size, 255)
-        md = ImageDraw.Draw(m)
-        for yy in range(min(140, mh)):                         # fondu doux en haut (aucun contour tracé)
-            md.line([(0, yy), (me.width, yy)], fill=int(255 * yy / 140))
-        y_me = VH - 240 - mh + 120                             # le cou peut passer sous l'interface, jamais le visage
-        canvas.paste(me, ((VW - me.width) // 2, y_me), m)
-        box = (60, top, VW - 120, y_me + 120 - top)
-    else:
-        box = (60, max(top, 420), VW - 120, 900)
-    d = ImageDraw.Draw(canvas)
-    _text(d, text, box, lang == "ar", center=True, max_lines=4)
-    canvas.save(out_path, "JPEG", quality=90)
     if out_path.stat().st_size > 1_900_000:                    # YouTube refuse les miniatures de plus de 2 Mo
-        canvas.save(out_path, "JPEG", quality=80)
+        canvas.save(out_path, "JPEG", quality=82)
     who = "toi + " if me is not None else ""
     what = "image du sujet" if subject is not None else "fond uni"
-    note = f"miniature verticale 1080×1920 ({who}{what}) — texte « {text} »"
+    note = f"miniature {'du DIRECT ' if live else ''}1280×720 ({who}{what}) — texte « {text} »"
     if lang != "ar" and me is None:
         note += " — ⚠ ton visage n'a pas été trouvé net dans la vidéo"
     return note
+

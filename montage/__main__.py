@@ -1000,11 +1000,11 @@ def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand,
                 subject = None
     note = MI.make(outd / "miniature.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"))
     log.info("Miniature : %s", note)
-    if vertical:   # une version verticale existe (direct vertical, Shorts) : sa propre miniature, même texte, même image de toi
+    if vertical:   # une version verticale existe (elle part en direct vertical) : 2e miniature 16:9, propre au direct
         try:
-            nv = MI.make(outd / "miniature-verticale.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), fmt="v")
+            nv = MI.make(outd / "miniature-direct.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), fmt="direct")
         except Exception as e:  # noqa: BLE001 - jamais bloquant
-            nv = f"⚠ miniature verticale non faite ({type(e).__name__})"
+            nv = f"⚠ miniature du direct non faite ({type(e).__name__})"
         log.info("Miniature : %s", nv)
         note += " · " + nv
     return note
