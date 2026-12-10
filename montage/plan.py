@@ -36,6 +36,9 @@ Décide :
    "miniature" : le texte de la miniature YouTube, 2 à 4 mots, choc et provocateur mais fidèle au propos (aucun
    mensonge), lisible en tout petit, différent du titre. "miniature_s" : numéro de la phrase où l'auteur est le plus
    expressif / indigné (son visage sera pris à ce moment-là).
+   "tags" : 12 à 18 mots-clés de recherche YouTube (1 à 4 mots chacun, sans # ni virgule) : sujets, lieux, personnes
+   et organisations CITÉS. "hashtags" : 3 à 5 hashtags sans espace, du plus précis au plus général, seulement le sujet
+   et les lieux réels (jamais de hashtag de tendance sans rapport).
 3. "chapters" : {chapters_rule} — [{{"s": numéro de la 1re phrase, "title": "2 à 5 mots"}}]. La 1re commence à la phrase 0.
 4. "visuals" : ce qui apparaît À CÔTÉ de l'auteur pendant qu'il parle. UNIQUEMENT quand ce qui est dit l'appelle
    précisément (un nom prononcé, un lieu, une institution, un chiffre, un article de presse évoqué).
@@ -81,7 +84,7 @@ Décide :
    [{{"s": numéro, "words": ["mot", "mot"]}}] (une vingtaine au maximum).
 8. "outro" : une courte phrase de fin (max 8 mots) qui remercie et invite à s'abonner, dans le ton de la chaîne.
 
-Réponds en JSON : {{"hook", "title", "description", "miniature", "miniature_s", "chapters", "visuals", "inserts", "press", "emphasis", "outro"}}."""
+Réponds en JSON : {{"hook", "title", "description", "miniature", "miniature_s", "tags", "hashtags", "chapters", "visuals", "inserts", "press", "emphasis", "outro"}}."""
 
 
 def video_lines(sents: list, budget: int = 7000) -> str:
@@ -181,6 +184,28 @@ def _int(v, default=None):
         return default
 
 
+def _tags(v) -> list:
+    """Mots-clés YouTube : propres, sans doublon, 500 caractères au total au plus (limite YouTube)."""
+    out, seen, total = [], set(), 0
+    for t in (v if isinstance(v, list) else str(v or "").split(",")):
+        t = " ".join(str(t).replace("#", " ").replace(",", " ").replace("،", " ").replace("<", "").replace(">", "").split())[:40]
+        if len(t) < 2 or t.lower() in seen or total + len(t) + 2 > 480:
+            continue
+        seen.add(t.lower())
+        out.append(t)
+        total += len(t) + 2
+    return out[:20]
+
+
+def _hashtags(v) -> list:
+    out = []
+    for t in (v if isinstance(v, list) else str(v or "").split()):
+        t = "#" + "".join(ch for ch in str(t).replace(" ", "_") if ch.isalnum() or ch == "_").strip("_")
+        if 3 <= len(t) <= 40 and t.lower() not in [x.lower() for x in out]:
+            out.append(t)
+    return out[:5]
+
+
 def clean(j: dict, sents: list, att: list) -> dict:
     n = len(sents)
     ids = {a["id"]: a for a in att}
@@ -189,6 +214,7 @@ def clean(j: dict, sents: list, att: list) -> dict:
            "description": str(j.get("description") or "").strip()[:600], "outro": str(j.get("outro") or "").strip()[:80],
            "miniature": str(j.get("miniature") or "").strip().strip('"«»')[:60],
            "miniature_s": _int(j.get("miniature_s")) if ok(_int(j.get("miniature_s"))) else None,
+           "tags": _tags(j.get("tags")), "hashtags": _hashtags(j.get("hashtags")),
            "chapters": [], "visuals": [], "inserts": [], "press": [], "emphasis": {}}
     seen = set()
     for c in j.get("chapters") or []:

@@ -1843,6 +1843,15 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
         L.append(f"\n## Pour YouTube\n**Titre conseillé** : {plan['title']}\n")
         if plan.get("description"):
             L.append(plan["description"] + "\n")
+        # mots-clés et hashtags DANS la description (sans le mot « tags »), et la même liste en mots-clés YouTube :
+        # le direct et la vidéo programmée les reçoivent automatiquement (liveYOUTUBE-AUTO lit cette section)
+        if plan.get("tags"):
+            L.append(", ".join(plan["tags"]) + "\n")
+        if plan.get("hashtags"):
+            L.append(" ".join(plan["hashtags"]) + "\n")
+        if plan.get("tags"):
+            L.append(f"**Mots-clés YouTube** : {', '.join(plan['tags'])}\n")
+        L.append(f"**Langue** : {lang}\n")
     if plan.get("_miniature_note"):
         L.append(f"**Miniature** : {plan['_miniature_note']}"
                  + ("" if plan["_miniature_note"].startswith("⚠") else " → fichier « …-MINIATURE.jpg » à côté de la vidéo")

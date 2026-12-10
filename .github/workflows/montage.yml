@@ -473,6 +473,21 @@ jobs:
           BASE: ${{ steps.fetch.outputs.base }}
         run: bash scripts/chaine_suite.sh publier
 
+      - name: Programmer la vidéo horizontale sur YouTube (liveYOUTUBE-AUTO, privé programmé, fiche + miniature)
+        # la vidéo HORIZONTALE part toute seule en privé programmé (titre, description, mots-clés, catégorie, langue,
+        # miniature) ; la VERTICALE reste pour ton direct. Jamais bloquant : le montage est déjà publié.
+        if: success() && steps.fetch.outputs.skip != '1'
+        continue-on-error: true
+        env:
+          PUBLI_TOKEN: ${{ secrets.PUBLI_TOKEN }}
+        run: |
+          ls output/A-PUBLIER-*-HORIZONTAL.mp4 >/dev/null 2>&1 || { echo "Pas de vidéo horizontale : rien à programmer."; exit 0; }
+          [ -n "$PUBLI_TOKEN" ] || { echo "::warning::Secret PUBLI_TOKEN absent dans Montage-LV-final : vidéo non programmée (lance « Vidéo programmée » dans liveYOUTUBE-AUTO, ou ajoute le secret)."; exit 0; }
+          curl -fsS -X POST -H "Authorization: Bearer $PUBLI_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository_owner }}/liveYOUTUBE-AUTO/dispatches" \
+            -d "{\"event_type\":\"video-programmee\",\"client_payload\":{\"source\":\"Montage\",\"depot\":\"${{ github.repository }}\"}}" \
+            && echo "### 📅 Vidéo horizontale envoyée à « Vidéo programmée » (liveYOUTUBE-AUTO)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Artifact (si ni release ni Drive)
         # chaîne : si la publication échoue, le montage rendu n'est jamais perdu (Artifacts du run, 14 jours)
         if: always() && (steps.pub.outputs.artifact == '1' || steps.pubc.outputs.artifact == '1' || (env.CHAINE_ID != '' && steps.pubc.outcome == 'failure'))
