@@ -806,6 +806,8 @@ def main(argv=None) -> int:
         want_v = "oui"
     chained = bool((os.environ.get("CHAINE_ID") or "").strip()) or \
         (os.environ.get("MONTAGE_CHAINE_SHORTS") or "").strip().lower() == "oui"
+    if (os.environ.get("CHAINE_SHORTS_APRES") or "oui").strip().lower() == "non":
+        chained = False   # Première tirée d'un live : ses Shorts sont déjà faits → pas de version verticale pour eux
     if orient == "v" and R.THEME is not None and chained:
         # habillage vertical + Shorts enchaînés : les Shorts sont découpés dans une version SANS habillage (sinon
         # sommaire, titres et bandeaux se retrouveraient dans les Shorts, sous leurs propres textes)

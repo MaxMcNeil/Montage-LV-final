@@ -197,6 +197,7 @@ jobs:
       MONTAGE_MODE: ${{ inputs.mode || github.event.client_payload.opts.mode || 'normal' }}
       MONTAGE_HABILLAGE_VERTICAL: ${{ inputs.habillage_vertical || github.event.client_payload.opts.habillage_vertical || 'au hasard' }}
       CHAINE_ID: ${{ github.event.client_payload.chaine_id }}
+      CHAINE_SHORTS_APRES: ${{ github.event.client_payload.opts.shorts || 'oui' }}   # non = Première tirée d'un live (Shorts déjà faits)
       MONTAGE_CHAINE_SHORTS: ${{ inputs.chaine_shorts }}   # verrou : en chaîne, jamais de sous-titres dans la vidéo montée
       CHAINE_VIDEO_ID: ${{ github.event.client_payload.video_id }}
       CHAINE_FINDER: ${{ (github.event.client_payload.opts.finder || github.event.client_payload.finder) }}
@@ -485,7 +486,7 @@ jobs:
           [ -n "$PUBLI_TOKEN" ] || { echo "::warning::Secret PUBLI_TOKEN absent dans Montage-LV-final : rien n'est publié automatiquement (lance « Publication automatique » dans liveYOUTUBE-AUTO)."; exit 0; }
           curl -fsS -X POST -H "Authorization: Bearer $PUBLI_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository_owner }}/liveYOUTUBE-AUTO/dispatches" \
-            -d "{\"event_type\":\"video-programmee\",\"client_payload\":{\"source\":\"Montage\",\"depot\":\"${{ github.repository }}\"}}" \
+            -d "{\"event_type\":\"video-programmee\",\"client_payload\":{\"source\":\"Montage\",\"depot\":\"${{ github.repository }}\",\"tag\":\"${CHAINE_ID:+out-chaine-$CHAINE_ID}\"}}" \
             && echo "### 📡 Envoyé à « Publication automatique » (liveYOUTUBE-AUTO) : direct vertical immédiat + Première horizontale" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Artifact (si ni release ni Drive)
@@ -565,5 +566,5 @@ jobs:
           # lancement à la main : montage-joints a déjà été vidé par la publication habituelle
           JOINTS_B64: ${{ github.event_name == 'repository_dispatch' && needs.montage.outputs.joints || '' }}
           # 🎙 mode commentaire : pas de Shorts (montage-joints est quand même rangé)
-          SANS_SHORTS: ${{ startsWith(inputs.mode || github.event.client_payload.opts.mode || 'normal', 'comment') && 'oui' || '' }}
+          SANS_SHORTS: ${{ (startsWith(inputs.mode || github.event.client_payload.opts.mode || 'normal', 'comment') || github.event.client_payload.opts.shorts == 'non') && 'oui' || '' }}
         run: bash scripts/chaine_suite.sh lancer

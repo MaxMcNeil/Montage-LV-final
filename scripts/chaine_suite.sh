@@ -163,7 +163,7 @@ fi
 [ -n "${VIDEO_URL:-}" ] || [ -n "${VIDEO_ID:-}" ] || err "aucune vidéo à transmettre (le job du montage n'a rien publié)"
 if [ "${SANS_SHORTS:-}" = oui ]; then
   # 🎙 mode « commentaire d'une vidéo » : pas de Shorts (choix du mode) ; montage-joints est rangé quand même
-  echo "### 🎙 Mode commentaire : pas de Shorts (montage publié)" >> "$SUM"
+  echo "### Pas de Shorts pour ce montage (mode commentaire, ou Première tirée d'un live dont les Shorts sont déjà faits)" >> "$SUM"
 else
   [ -n "${CHAINE_GH_TOKEN:-}" ] || err "jeton de chaîne absent (variable CHAINE_APP_ID + secret CHAINE_APP_KEY, ou secret CHAINE_TOKEN, dans Montage-LV-final). Le montage est publié ; corrige puis « Re-run failed jobs » (seul ce lancement est refait)."
   ST="$(printf '%s' "${SHORTS_SOUS_TITRES:-oui}" | tr 'A-Z' 'a-z')"; [ "$ST" = non ] || ST=oui
@@ -196,5 +196,5 @@ if [ -n "${JOINTS_B64:-}" ]; then
     echo "::warning::Le dossier « $JOINTS » n'a pas pu être vidé : retire ces fichiers à la main avant la prochaine vidéo."
   fi
 fi
-[ "${SANS_SHORTS:-}" = oui ] && echo "::notice title=Chaîne $CHAINE_ID::mode commentaire — montage publié, pas de Shorts" \
+[ "${SANS_SHORTS:-}" = oui ] && echo "::notice title=Chaîne $CHAINE_ID::montage publié, pas de Shorts (commentaire ou Première d'un live)" \
   || echo "::notice title=Chaîne $CHAINE_ID::Shorts lancés dans Push-overlay"
