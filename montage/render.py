@@ -127,6 +127,12 @@ class Ctx:
             x1 = clamp(self.face["cx"] * SW - W / 2, 0, SW - W)
             y1 = clamp(self.face["cy"] * SH - H * 0.42, 0, SH - H)
             fx, fy = self.face["cx"] * SW - x1, self.face["cy"] * SH - y1
+            if self.o == "h" and (os.environ.get("MONTAGE_PLATEAU") or "").strip().lower() == "oui":
+                # PLATEAU (live vertical posé au centre du décor) : le cadre ne montre QUE l'image filmée, jamais ses bords
+                # (épaules coupées net). Ta vidéo verticale (9:16) occupe la bande centrale ; on reste à 5 % de ses bords
+                # fondus → tes épaules sortent du cadre arrondi comme sur un plan rapproché filmé en horizontal.
+                fw = H * 9.0 / 16.0
+                lo, span = (W - fw) / 2.0 + fw * 0.05, fw * 0.90
         r = cw / ch
         hh = H * 0.97
         ww = hh * r
@@ -135,7 +141,7 @@ class Ctx:
             hh = ww / r
         ww, hh = int(ww) // 2 * 2, int(hh) // 2 * 2
         x = int(clamp(fx - ww / 2, lo, lo + span - ww))
-        y = int(clamp(fy - hh * 0.40, 0, H - hh))
+        y = int(clamp(fy - hh * (0.32 if span < W * 0.5 else 0.40), H * 0.05 if span < W * 0.5 else 0, H - hh))
         return f"crop={ww}:{hh}:{x}:{y},scale={cw}:{ch}:flags=bicubic,setsar=1"
 
     def ass_tail(self, off: float) -> str:
