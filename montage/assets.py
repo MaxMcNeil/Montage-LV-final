@@ -319,6 +319,13 @@ def _title_names(title: str, query: str) -> bool:
 
 
 def wiki_image(query: str, langs: list[str], dest: Path) -> dict | None:
+    """PHOTO DE PRESSE la plus proche de ce que tu dis (jamais Wikipédia / Wikimedia : montage/photo_presse.py).
+    Le nom est gardé pour ne rien casser chez les appelants."""
+    from .photo_presse import photo_presse
+    return photo_presse(query, (langs or ["fr"])[0] or "fr", dest)
+
+
+def _ancienne_wiki_image(query: str, langs: list[str], dest: Path) -> dict | None:   # plus utilisée (Wikimedia)
     """Photo libre de droits de l'article Wikipédia (image principale, ou P18 Wikidata). Seules les images hébergées
     sur Wikimedia Commons (licences libres) sont utilisées ; le crédit est affiché sous la photo."""
     if not query:

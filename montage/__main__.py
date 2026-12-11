@@ -262,11 +262,11 @@ def main(argv=None) -> int:
                 wl = [v.get("wiki_lang") or lang, lang]
                 img = wiki_image(v["query"], wl, work / "web" / f"wiki_{n}")
                 if not img:
-                    log.info("  pas de photo libre pour « %s »", v["query"])
+                    log.info("  pas de photo de presse pour « %s »", v["query"])
                     continue
                 data["image"] = open_image(img["path"])
                 data["credit"] = f"{C.ui(lang, 'photo')} : {img['credit']}"
-                v["source"] = f"Wikimedia Commons — {img['title']} ({img['credit']})"
+                v["source"] = f"photo de presse — {img['title']} ({img['credit']}) {img.get('url', '')}"
             if kind not in ("figure", "quote") and data.get("image") is None:
                 continue
             v["asset"] = render_panel(kind, pw, ph, data, pdir, f"v{n:02d}")
@@ -524,7 +524,7 @@ def main(argv=None) -> int:
             data_ = {"label": query_, "sublabel": "", "text": "", "image": open_image(img_["path"]),
                      "credit": f"{C.ui(lang, 'photo')} : {img_['credit']}"}
             return {"kind": "thing", "query": query_, "s0": s_, "s1": s_, "trigger": "", "priority": 2, "label": query_,
-                    "source": f"Wikimedia Commons — {img_['title']} ({img_['credit']})",
+                    "source": f"photo de presse — {img_['title']} ({img_['credit']}) {img_.get('url', '')}",
                     "asset": render_panel("thing", pw, ph, data_, pdir, f"wikir{k_}")}
         others = [t_ for t_ in (visual_time(v_, sents) for v_ in plan["visuals"] if v_.get("asset")) if t_ is not None]
         try:   # 1) passages de tes vidéos jointes
@@ -1502,7 +1502,7 @@ def kw_card_fallback(ai, words, sents, kw_info, inserts, att, plan, orient, work
         elif wiki and str(j.get("sujet") or "").strip():
             w_ = wiki_image(str(j["sujet"]).strip(), [lang, "en"], work / "web" / f"kwcard_wiki{it['n']}")
             if w_:
-                img_p, how = w_["path"], f"photo libre Wikimedia « {w_['title']} »"
+                img_p, how = w_["path"], f"photo de presse « {w_['title']} » ({w_['credit']})"
                 titre = titre or str(j["sujet"]).strip()
         asset = card_insert(texte, titre, "", img_p, orient, work, f"kwcard{it['n']}", pw_, ph_,
                             {"speaker": titre, "label": "", "url": "", "title": titre, "source": ""}, lang)
