@@ -398,7 +398,8 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
             last_en = w[1]
     chosen.sort(key=lambda c: c["st"])
     for i, c in enumerate(chosen):
-        c["side"] = "left" if i % 2 == 0 else "right"
+        # plateau : toi TOUJOURS au même endroit (jamais de bascule gauche/droite, qui passait par ton plan plein cadre)
+        c["side"] = "left" if (plateau or i % 2 == 0) else "right"
     # extrait inséré après ta dernière phrase : la vidéo se termine sur l'extrait (pas de retour muet de 1 s)
     if pts and words and max(p["t"] for p in pts) >= words[-1]["t1"]:
         tend = max(p["t"] for p in pts)

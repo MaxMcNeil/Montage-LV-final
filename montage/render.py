@@ -380,6 +380,8 @@ def render_split(seg, ctx: Ctx, out: Path):
     # fondu depuis / vers ton plan plein cadre (même rendu qu'avant : mélange linéaire), sans tampon d'images
     fx = [] if still_in else [f"fade=t=in:st=0:d={fa_n / FPS:.4f}:alpha=1"]
     fx += [] if still_out else [f"fade=t=out:st={(N - fb_n) / FPS:.4f}:d={fb_n / FPS:.4f}:alpha=1"]
+    if ctx.o == "h" and (os.environ.get("MONTAGE_PLATEAU") or "").strip().lower() == "oui":
+        fx = []    # plateau : jamais de fondu par ton plan plein cadre (on y voyait les bords de ta vidéo verticale)
     if not fx:       # (mode commentaire) plan entre deux plans de même mise en page : ni fondu d'entrée ni de sortie
         g.add("[cplain]nullsink")
         g.add("[comp]null[x2]")
