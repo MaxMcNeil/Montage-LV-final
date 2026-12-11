@@ -48,14 +48,16 @@ Décide :
    {{"kind": "person|place|thing|event|figure|quote|attachment",
      "s0": première phrase concernée, "s1": dernière phrase concernée (s1-s0 <= 2),
      "trigger": "le ou les mots EXACTS de la phrase s0 à l'instant desquels le visuel doit apparaître",
-     "query": "pour person/place/thing/event : le titre exact de l'article Wikipédia",
-     "wiki_lang": "langue de Wikipédia la plus sûre pour ce titre (fr, en, it, ar...)",
+     "query": "pour person/place/thing/event : la recherche de PHOTO DE PRESSE la plus proche de ce qui est dit — le nom complet de la personne ; deux personnes citées ensemble : « Nom1 et Nom2 » ; une décision, un vote, un fait : les mots de l'actualité (ex. « sénateurs vote comptes inactifs 8 milliards »), JAMAIS un simple bâtiment ou un logo quand l'auteur parle d'une décision",
+     "wiki_lang": "langue de la presse à chercher (fr, en, it, ar...)",
      "label": "légende (2 à 6 mots) : nom de la personne / du lieu / de la chose",
      "sublabel": "précision (2 à 6 mots) : fonction, date, contexte",
      "text": "pour figure : le chiffre ou la date mis en valeur (1 à 5 mots) ; pour quote : l'idée forte de l'auteur reformulée fidèlement en 4 à 10 mots",
      "attachment": "pour attachment : l'identifiant de la pièce jointe (images uniquement)",
      "priority": 1 (indispensable) à 3 (bonus)}}
    - person : seulement une personnalité publique nommée ou désignée sans ambiguïté.
+   - Les photos viennent de la PRESSE (jamais Wikipédia) : elles doivent montrer ce que l'auteur dit à cet instant
+     (la personne, les deux personnes ensemble, l'événement, la séance, la manifestation…), pas un décor générique.
    - place / thing / event : uniquement quelque chose de CONCRET et photographiable (un lieu, un bâtiment, une
      organisation connue avec son logo, un objet, un événement célèbre). JAMAIS un concept, un dispositif, une loi, une
      aide sociale, un sigle administratif (RSA, RQTH…) : pour ceux-là, utilise plutôt "figure" ou "quote", ou rien.

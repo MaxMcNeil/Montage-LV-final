@@ -311,7 +311,7 @@ PHOTOS JOINTES DISPONIBLES :
 Règles : un élément ne sert qu'une fois ; jamais hors sujet ; si rien n'est vraiment cohérent pour un créneau,
 "item": null (ne force jamais).
 Réponds en JSON : {{"fills": [{{"slot": n, "s": numéro de phrase, "item": "A3" | "P1" | "W" | null,
-"query": "pour W : nom exact de la personne / du lieu / de l'objet (sinon vide)", "why": "le lien, en une phrase"}}]}}"""
+"query": "pour W : la recherche de photo de presse (nom de la personne, « Nom1 et Nom2 », ou les mots de l'actualité ; sinon vide)", "why": "le lien, en une phrase"}}]}}"""
 
 VERIFY_CARD = """Vérification indépendante (langue « {lang} »). Chaque élément s'affiche à côté de l'auteur pendant qu'il
 dit la phrase indiquée. Est-il en rapport DIRECT avec ce qu'il dit (même fait / personne / lieu / chiffre) ? Sois
@@ -409,8 +409,9 @@ def fill_cards(ai, words, sents, inserts, visuals, sil, lang, opener, pool: dict
                           for k in free_a[:60]) or "(aucun)"
         p_txt = "\n".join(f"[P{k}] {photos[k].get('description') or photos[k].get('name')}"[:220]
                           for k in free_p[:30]) or "(aucune)"
-        wiki_rule = ("une PHOTO LIBRE (Wikimedia) d'une personne, d'un lieu ou d'un objet NOMMÉ dans le créneau : "
-                     "item \"W\" + query" if wiki else "rien d'autre (pas de photo libre)")
+        wiki_rule = ("une PHOTO DE PRESSE de ce qui est dit dans le créneau (la personne ; deux personnes : « Nom1 et Nom2 » ; "
+                     "le fait / la décision avec les mots de l'actualité ; jamais un simple bâtiment) : item \"W\" + query"
+                     if wiki else "rien d'autre (pas de photo)")
         j = ai.json(CARDS.format(lang=lang, wiki_rule=wiki_rule, slots=txt, articles=a_txt, photos=p_txt))
         picks = (j or {}).get("fills") if isinstance(j, dict) else None
         if not isinstance(picks, list):
