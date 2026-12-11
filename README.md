@@ -215,6 +215,32 @@ Shorts dans Push-overlay. Résultat : release **`out-chaine-<id>`** (supprimée 
 fond vert) + variable `CHAINE_APP_ID` / secret `CHAINE_APP_KEY` (ou secret `CHAINE_TOKEN`). Guide complet : README
 du dépôt vdo-BACKGROUND-replace-GREEN-, section « Chaîne ». En cas d'échec : **Re-run jobs** sur le run.
 
+### 🔴 Première tirée d'un live (plateau, automatique depuis le 11/12/2026)
+
+Après ton live, chaque reportage 📼 arrive ici par la chaîne fond vert en **cadre « plateau horizontal »** (ta vidéo
+verticale posée au centre du décor 16:9). Le montage passe alors en **mode plateau** (`opts.plateau = oui`, variable
+`MONTAGE_PLATEAU`) :
+- **jamais de plan large nu** : tu es tout le temps dans ton cadre arrondi, avec à côté une carte (citation
+  « À RETENIR », chiffre clé, photo de presse) ; les cartes s'enchaînent sans plan plein entre elles ;
+- **jamais d'épaules coupées** : le cadre ne montre que l'image vraiment filmée (plan rapproché), jamais les bords de
+  ta vidéo verticale ;
+- **chapitres dans la carte** (« PARTIE 02 · titre ») au lieu d'un bandeau par-dessus ton cadre ;
+- **pas de Shorts ni de version verticale** (les Shorts du live sont déjà faits), ton dossier `montage-joints` n'est
+  jamais touché (`lives-joints` à la place) ;
+- à la fin, **Publication automatique** (liveYOUTUBE-AUTO) reçoit le nom exact de la release `out-chaine-<id>` et
+  programme la Première au meilleur créneau des 48 h.
+
+Contrôle fait sur un vrai live (VA du 10/12) : 43 cartes sur 11 min, 0 s de plan plein.
+
+## 🖼 Photos de presse (jamais Wikipédia / Wikimedia, depuis le 11/12/2026)
+
+`montage/photo_presse.py` remplace les photos libres Wikimedia (cartes photo, photos de rattrapage, cartes mots-clés) :
+**la personne** citée ; **deux personnes** → « Nom1 et Nom2 », leur photo ensemble ; **un fait / une décision** →
+l'image principale des articles de presse qui en parlent (Bing Actualités, puis Bing Images, gratuit, sans clé). Exclus :
+Wikipédia, Wikimedia, banques d'images à filigrane, réseaux sociaux, images < 560 px, logos et bannières ; une photo ne
+sert qu'une fois. Sous la photo : « Photo : <site> ». L'IA qui planifie les visuels demande une **recherche de photo de
+presse** fidèle à la phrase (jamais un simple bâtiment quand tu parles d'une décision). Rien de pertinent → pas de photo.
+
 ## 🎞️ Rythme des extraits (rétention, automatique)
 
 Pour garder l'attention, tes vidéos jointes reviennent régulièrement à l'écran :
