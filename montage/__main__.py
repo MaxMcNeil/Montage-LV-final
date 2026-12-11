@@ -719,7 +719,8 @@ def main(argv=None) -> int:
             dur = min(5.0, nxt - t - 0.25)
             if dur < 2.6:
                 continue
-            sub.chapter(t, i + 1, c["title"], dur=dur)
+            if not (orient == "h" and (os.environ.get("MONTAGE_PLATEAU") or "").strip().lower() == "oui"):
+                sub.chapter(t, i + 1, c["title"], dur=dur)   # (plateau : le chapitre est dans la carte à côté de toi)
             chap_times.append(t)
         for s in segs:
             if s.kind == "insert":

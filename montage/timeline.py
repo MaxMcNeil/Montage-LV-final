@@ -4,6 +4,7 @@ les zooms de relance. Tout est calé à l'image près (30 i/s)."""
 from __future__ import annotations
 
 import logging
+import os
 import math
 import re
 from dataclasses import dataclass, field
@@ -352,8 +353,28 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
     # 2c) HABILLAGE (horizontal) : là où rien n'est prévu, tu passes dans ton cadre avec, à côté, une carte sobre tirée
     #     de ce que tu dis (phrase forte, chiffre clé, chapitre) — ~8-10 s de carte puis ~3 s plein cadre, en alternance.
     #     Jamais sur un titre de chapitre, un extrait ou un autre média ; les médias réels restent prioritaires.
+    # PLATEAU (vidéo horizontale tirée d'un live vertical) : jamais de plan large nu — toi toujours dans ton cadre arrondi
+    # avec une carte à côté ; les cartes s'enchaînent sans plan plein entre elles
+    plateau = orient == "h" and (os.environ.get("MONTAGE_PLATEAU") or "").strip().lower() == "oui"
+    if plateau and ambient is not None and getattr(ambient, "carte", None) and sents:
+        # chapitres : « PARTIE 02 · titre » dans la carte à côté de toi (pas de bandeau par-dessus ton cadre)
+        for n_, c_ in enumerate(chapters):
+            if n_ == 0 or c_["s"] >= len(sents):
+                continue
+            t_ = sents[c_["s"]]["t0"]
+            st, en = t_ - 0.12, t_ + 5.0
+            for p in pts:
+                if st - 1.0 < p["t"] < en + 0.6:
+                    en = p["t"] - 0.6
+            if en - st < 3.0 or st < t_lo or en > t_hi or any(not (en <= o["st"] or st >= o["en"]) for o in chosen):
+                continue
+            lab = {"fr": "PARTIE", "ar": "الجزء", "it": "PARTE", "en": "PART"}.get(opts.get("lang") or "fr", "PARTIE")
+            asset = ambient.carte("quote", {"text": str(c_.get("title") or ""), "label": f"{lab} {n_ + 1:02d}"}, f"chap{n_ + 1:02d}")
+            if asset:
+                chosen.append({"v": {"kind": "quote", "label": str(c_.get("title") or "")[:80], "source": "chapitre",
+                                     "asset": asset, "ambient": True}, "st": q(st), "en": q(en), "ambient": True})
     if ambient is not None and sents:
-        AMB_MAX, AMB_FULL = 10.0, 2.6
+        AMB_MAX, AMB_FULL = (10.0, 0.3) if plateau else (10.0, 2.6)
         last_en = -1e9
         for k, s_ in enumerate(sents):
             st = s_["t0"] - 0.12
@@ -405,6 +426,22 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
     for at in atoms:
         mid = (at.a + at.b) / 2
         at.layout = next((i for i, c in enumerate(chosen) if c["st"] <= mid < c["en"]), None)
+    if plateau and chosen:
+        # chaque moment sans carte garde la carte d'avant (ou la première) : tu restes dans ton cadre, jamais en plein
+        # cadre (le détourage d'un live vertical ne remplit pas une image 16:9 de façon naturelle)
+        prev_l = None
+        for at in atoms:
+            if at.layout is None:
+                at.layout = prev_l
+            else:
+                prev_l = at.layout
+        first_l = next((at.layout for at in atoms if at.layout is not None), None)
+        for at in atoms:
+            if at.layout is None:
+                at.layout = first_l
+        log.info("Plateau : toi toujours dans ton cadre avec une carte (%d carte(s)), aucun plan plein", len(chosen))
+    elif plateau:
+        log.warning("Plateau : aucune carte disponible → plans pleins gardés")
     # 4) segments
     segs: list[Segment] = []
     ins_at = {}

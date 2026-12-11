@@ -120,4 +120,5 @@ def make_ambient(sents: list, quotes: dict, chapters: list, render, lang: str):
                         "source": "ta phrase (habillage)", "asset": asset, "ambient": True} if asset else None
         return None
 
+    ambient.carte = render          # (plateau) cartes de chapitre dans le panneau à côté de toi
     return ambient

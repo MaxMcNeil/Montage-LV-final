@@ -197,7 +197,8 @@ jobs:
       MONTAGE_MODE: ${{ inputs.mode || github.event.client_payload.opts.mode || 'normal' }}
       MONTAGE_HABILLAGE_VERTICAL: ${{ inputs.habillage_vertical || github.event.client_payload.opts.habillage_vertical || 'au hasard' }}
       CHAINE_ID: ${{ github.event.client_payload.chaine_id }}
-      CHAINE_SHORTS_APRES: ${{ github.event.client_payload.opts.shorts || 'oui' }}   # non = Première tirée d'un live (Shorts déjà faits)
+      CHAINE_SHORTS_APRES: ${{ github.event.client_payload.opts.shorts || 'oui' }}
+      MONTAGE_PLATEAU: ${{ github.event.client_payload.opts.plateau || 'non' }}   # oui = live vertical posé sur le décor : toujours dans ton cadre + carte   # non = Première tirée d'un live (Shorts déjà faits)
       MONTAGE_CHAINE_SHORTS: ${{ inputs.chaine_shorts }}   # verrou : en chaîne, jamais de sous-titres dans la vidéo montée
       CHAINE_VIDEO_ID: ${{ github.event.client_payload.video_id }}
       CHAINE_FINDER: ${{ (github.event.client_payload.opts.finder || github.event.client_payload.finder) }}
