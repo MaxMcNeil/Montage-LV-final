@@ -521,9 +521,13 @@ def main(argv=None) -> int:
             img_ = wiki_image(query_, [lang, "en"], work / "web" / f"wiki_r{k_}")
             if not img_:
                 return None
-            data_ = {"label": query_, "sublabel": "", "text": "", "image": open_image(img_["path"]),
+            # légende = le titre de presse de la photo (jamais la recherche brute « logo TikTok », « impôt taxes »)
+            lab_ = re.split(r"\s+[|–—-]\s+(?=[^|–—-]{2,40}$)", str(img_.get("title") or "").strip())[0].strip(" «»\"'")
+            if not (12 <= len(lab_) <= 90) or lab_.lower() == query_.lower():
+                lab_ = ""                       # titre trop court / trop long / identique à la recherche : pas de légende
+            data_ = {"label": lab_, "sublabel": "", "text": "", "image": open_image(img_["path"]),
                      "credit": f"{C.ui(lang, 'photo')} : {img_['credit']}"}
-            return {"kind": "thing", "query": query_, "s0": s_, "s1": s_, "trigger": "", "priority": 2, "label": query_,
+            return {"kind": "thing", "query": query_, "s0": s_, "s1": s_, "trigger": "", "priority": 2, "label": lab_ or query_,
                     "source": f"photo de presse — {img_['title']} ({img_['credit']}) {img_.get('url', '')}",
                     "asset": render_panel("thing", pw, ph, data_, pdir, f"wikir{k_}")}
         others = [t_ for t_ in (visual_time(v_, sents) for v_ in plan["visuals"] if v_.get("asset")) if t_ is not None]
