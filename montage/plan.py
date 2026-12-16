@@ -140,7 +140,8 @@ BLOC_S = 540          # vidéo longue (podcast 1–2 h) : plan par blocs de ~9 m
 def ask_blocs(ai, lang: str, sents: list, att: list, notes: str, opts: dict) -> dict:
     """Vidéo LONGUE : un seul appel ne peut pas planifier 1 h 30 (réponse JSON tronquée → plan minimal sans aucun visuel).
     Plan bloc par bloc (~9 min), même règles, puis fusion : indices recalés, pièces jointes placées une seule fois,
-    recherches presse réparties (≤ 30 au total), chapitres gardés au plus 1 par ~5 min. Un bloc sans IA garde ses
+    recherches presse à la même densité qu'une vidéo courte (~1 par minute : le temps des recherches est déjà borné
+    par le montage selon ce qu'il reste avant la limite de GitHub, jamais au détriment du rendu), chapitres gardés au plus 1 par ~5 min. Un bloc sans IA garde ses
     phrases sans visuel : le reste du montage n'est jamais perdu."""
     blocs, cur = [], []
     for x in sents:
@@ -153,13 +154,12 @@ def ask_blocs(ai, lang: str, sents: list, att: list, notes: str, opts: dict) -> 
             blocs[-1] += cur                       # dernier bout trop court : avec le précédent
         else:
             blocs.append(cur)
-    cap = max(2, 30 // max(1, len(blocs)))
     out = {"hook": "", "title": "", "description": "", "outro": "", "miniature": "", "miniature_s": None, "tags": [],
            "hashtags": [], "chapters": [], "visuals": [], "inserts": [], "press": [], "emphasis": {}}
     vus_img, vus_vid, rates, off = set(), set(), 0, 0
     for k, b in enumerate(blocs):
         loc = [dict(x, i=n) for n, x in enumerate(b)]
-        o = dict(opts, _bloc=1, affirmations=str(min(cap, _max_press(opts, b[-1]["t1"] - b[0]["t0"]))))
+        o = dict(opts, _bloc=1)
         log.info("Plan par blocs : %d/%d (%s → %s, %d phrases)", k + 1, len(blocs), tc(b[0]["t0"]), tc(b[-1]["t1"]), len(b))
         j = ask(ai, lang, loc, att, notes, o)
         if j.get("fallback"):
@@ -196,7 +196,6 @@ def ask_blocs(ai, lang: str, sents: list, att: list, notes: str, opts: dict) -> 
             ch.append(c)
             last = t
     out["chapters"] = ch[:20]
-    out["press"] = out["press"][:30]
     if rates == len(blocs):
         out["fallback"] = True
     elif rates:

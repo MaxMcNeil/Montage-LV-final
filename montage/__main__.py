@@ -479,7 +479,10 @@ def main(argv=None) -> int:
     press_info = None
     if opts["recherche_presse"] != "non" and plan["press"]:
         press_info = claim_searches(plan, lot_info, inserts, orient, work, lang, ai, maxd, max_ins, pw, ph, pdir,
-                                    min(len(plan["press"]), C.LIGHT_CLAIMS) if opts.get("_recherche_legere")
+                                    # légère = économe en quota : 4 pour une vidéo courte, puis 1 de plus par 5 min (podcast
+                                    # d'1 h 30 : ~18, pas 4) ; le temps reste borné par claim_searches
+                                    min(len(plan["press"]), max(C.LIGHT_CLAIMS, round(info["duration"] / 300)))
+                                    if opts.get("_recherche_legere")
                                     else len(plan["press"]), len(sents), info["duration"],
                                     light=bool(opts.get("_recherche_legere")))
         spare_articles += press_info.get("spare") or []
