@@ -134,6 +134,27 @@ def _cover(img: Image.Image, w: int, h: int, anchor_y: float = 0.35) -> Image.Im
     return img.crop((x, y, x + w, y + h))
 
 
+def utile(img: Image.Image, zone=None) -> Image.Image:
+    """Capture d'écran → seulement le contenu dont on parle. zone = [g, h, d, b] en % (vue par l'IA : tweet, article,
+    chiffre… sans barre d'état, navigation, barre d'adresse, menus, pubs). Sans zone, une capture de TÉLÉPHONE (très
+    haute) perd au moins sa barre d'état (haut) et sa barre de navigation (bas). Jamais rogné à moins de 15 % de l'image."""
+    try:
+        img = ImageOps.exif_transpose(img)
+        W, H = img.size
+        if zone:
+            g, h, d, b = zone
+            m = 1.5                                            # petite marge : jamais une lettre coupée
+            box = (int(W * max(0, g - m) / 100), int(H * max(0, h - m) / 100),
+                   int(W * min(100, d + m) / 100), int(H * min(100, b + m) / 100))
+            if box[2] - box[0] > W * 0.25 and box[3] - box[1] > H * 0.15:
+                return img.crop(box)
+        if H / max(1, W) >= 1.85 and W >= 600:                  # capture de téléphone en entier
+            return img.crop((0, int(H * 0.045), W, int(H * 0.955)))
+    except Exception:  # noqa: BLE001
+        pass
+    return img
+
+
 def _contain_on_blur(img: Image.Image, w: int, h: int) -> Image.Image:
     """Image entière (sans la rogner) posée sur une version floutée d'elle-même (logos, captures d'écran, documents)."""
     img = ImageOps.exif_transpose(img).convert("RGB")
@@ -294,6 +315,8 @@ def render_panel(kind: str, pw: int, ph: int, data: dict, out: Path, name: str) 
         if credit:
             fc = _font("sans", 24, True, credit)
             draw_lines(d, [credit[:70]], fc, 24, (P + m, P + ph - 38, pw - 2 * m, 30), (88, 88, 96), align="right")
+        if img is not None and kind in ("attachment", "photo"):
+            img = utile(img, data.get("zone"))
         if img is not None:
             hw, hh = hole[2] * 2, hole[3] * 2
             portrait = kind == "person"

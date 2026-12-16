@@ -293,6 +293,7 @@ def main(argv=None) -> int:
                     or _pretty(x["name"])
                 v["label"] = data["label"]
                 data["contain"] = x.get("contain")
+                data["zone"] = x.get("zone")
                 v["source"] = f"pièce jointe « {x['name']} »"
             elif kind in ("person", "place", "thing", "event"):
                 if opts["images_web"] == "non":
@@ -553,7 +554,7 @@ def main(argv=None) -> int:
             if kind_ == "photo":
                 lab_ = src_.get("label") or _pretty(src_["name"])
                 data_ = {"label": lab_, "sublabel": "", "text": "", "image": open_image(src_["path"]),
-                         "contain": src_.get("contain")}
+                         "contain": src_.get("contain"), "zone": src_.get("zone")}
                 if data_["image"] is None:
                     return None
                 return {"kind": "attachment", "attachment": src_["id"], "s0": s_, "s1": s_, "trigger": "", "priority": 1,
