@@ -134,8 +134,80 @@ def _chapters_rule(speech: float) -> str:
     return "aucun chapitre (liste vide)"
 
 
+BLOC_S = 540          # vidéo longue (podcast 1–2 h) : plan par blocs de ~9 min de parole
+
+
+def ask_blocs(ai, lang: str, sents: list, att: list, notes: str, opts: dict) -> dict:
+    """Vidéo LONGUE : un seul appel ne peut pas planifier 1 h 30 (réponse JSON tronquée → plan minimal sans aucun visuel).
+    Plan bloc par bloc (~9 min), même règles, puis fusion : indices recalés, pièces jointes placées une seule fois,
+    recherches presse réparties (≤ 30 au total), chapitres gardés au plus 1 par ~5 min. Un bloc sans IA garde ses
+    phrases sans visuel : le reste du montage n'est jamais perdu."""
+    blocs, cur = [], []
+    for x in sents:
+        if cur and x["t0"] - cur[0]["t0"] >= BLOC_S:
+            blocs.append(cur)
+            cur = []
+        cur.append(x)
+    if cur:
+        if blocs and cur[-1]["t1"] - cur[0]["t0"] < BLOC_S / 3:
+            blocs[-1] += cur                       # dernier bout trop court : avec le précédent
+        else:
+            blocs.append(cur)
+    cap = max(2, 30 // max(1, len(blocs)))
+    out = {"hook": "", "title": "", "description": "", "outro": "", "miniature": "", "miniature_s": None, "tags": [],
+           "hashtags": [], "chapters": [], "visuals": [], "inserts": [], "press": [], "emphasis": {}}
+    vus_img, vus_vid, rates, off = set(), set(), 0, 0
+    for k, b in enumerate(blocs):
+        loc = [dict(x, i=n) for n, x in enumerate(b)]
+        o = dict(opts, _bloc=1, affirmations=str(min(cap, _max_press(opts, b[-1]["t1"] - b[0]["t0"]))))
+        log.info("Plan par blocs : %d/%d (%s → %s, %d phrases)", k + 1, len(blocs), tc(b[0]["t0"]), tc(b[-1]["t1"]), len(b))
+        j = ask(ai, lang, loc, att, notes, o)
+        if j.get("fallback"):
+            rates += 1
+        if k == 0:
+            for key in ("hook", "title", "description", "miniature", "tags", "hashtags"):
+                out[key] = j.get(key) or out[key]
+            out["miniature_s"] = j["miniature_s"] + off if j.get("miniature_s") is not None else None
+        if k == len(blocs) - 1:
+            out["outro"] = j.get("outro") or ""
+        for c in j.get("chapters") or []:
+            out["chapters"].append({"s": c["s"] + off, "title": c["title"]})
+        for v in j.get("visuals") or []:
+            if v["kind"] == "attachment":
+                if v["attachment"] in vus_img:
+                    continue
+                vus_img.add(v["attachment"])
+            out["visuals"].append(dict(v, s0=v["s0"] + off, s1=v["s1"] + off))
+        for i in j.get("inserts") or []:
+            if i["attachment"] in vus_vid:
+                continue
+            vus_vid.add(i["attachment"])
+            out["inserts"].append(dict(i, after=i["after"] + off))
+        for p in j.get("press") or []:
+            out["press"].append(dict(p, after=p["after"] + off, s0=p["s0"] + off))
+        for s_, w in (j.get("emphasis") or {}).items():
+            out["emphasis"][int(s_) + off] = w
+        off += len(b)
+    # chapitres : au plus un toutes les ~5 min (sinon des bandeaux toutes les 2 min sur 1 h 30)
+    ch, last = [], -1e9
+    for c in sorted(out["chapters"], key=lambda c: c["s"]):
+        t = sents[c["s"]]["t0"] if c["s"] < len(sents) else 0
+        if t - last >= 300 or not ch:
+            ch.append(c)
+            last = t
+    out["chapters"] = ch[:20]
+    out["press"] = out["press"][:30]
+    if rates == len(blocs):
+        out["fallback"] = True
+    elif rates:
+        log.warning("Plan par blocs : %d bloc(s) sur %d sans IA (sans visuels), les autres montés normalement", rates, len(blocs))
+    return out
+
+
 def ask(ai, lang: str, sents: list, att: list, notes: str, opts: dict) -> dict:
     speech = sents[-1]["t1"] - sents[0]["t0"] if sents else 0
+    if speech > 2 * BLOC_S and not opts.get("_bloc") and ai and getattr(ai, "ok", False):
+        return ask_blocs(ai, lang, sents, att, notes, opts)
     text = "\n".join(f'[{s["i"]}] ({tc(s["t0"])}) {s["text"]}' for s in sents)
     if len(text) > 120_000:  # vidéo très longue : on abrège les phrases pour rester dans la limite de l'IA
         text = "\n".join(f'[{s["i"]}] ({tc(s["t0"])}) {s["text"][:160]}' for s in sents)

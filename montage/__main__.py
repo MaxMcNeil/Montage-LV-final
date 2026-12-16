@@ -105,6 +105,43 @@ def options(path: str | None) -> dict:
     return o
 
 
+def _podcast(plan: dict, sents: list) -> None:
+    """🎙️ Podcast (Push-overlay) : titre, description, mots-clés écrits avec l'épisode, et chapitres CALÉS SUR SA VOIX
+    (temps de la vidéo reçue) → rattachés à la phrase qui commence là ; le montage les replace sur la vidéo finale
+    (inserts, animations compris), en bandeaux et dans la description. Fiche absente ou illisible : rien ne change."""
+    url = (os.environ.get("MONTAGE_PODCAST") or "").strip()
+    if not url or not sents:
+        return
+    try:
+        import urllib.request
+        with urllib.request.urlopen(url, timeout=60) as r:
+            f = json.loads(r.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("fiche du podcast illisible (%s) : titre et chapitres du montage gardés", e)
+        return
+    from . import plan as plan_mod
+    if f.get("titre"):
+        plan["title"] = str(f["titre"])[:100]
+    if f.get("description"):
+        plan["description"] = str(f["description"])[:4500]
+    if f.get("tags"):
+        plan["tags"] = plan_mod._tags(f["tags"])
+    if f.get("hashtags"):
+        plan["hashtags"] = plan_mod._hashtags(f["hashtags"])
+    ch = []
+    for c in f.get("chapitres") or []:
+        try:
+            t = float(c["t"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        k = next((n for n, x in enumerate(sents) if x["t0"] >= t - 1.5), None)
+        if k is not None and str(c.get("titre") or "").strip() and (not ch or k > ch[-1]["s"]):
+            ch.append({"s": 0 if not ch else k, "title": str(c["titre"]).strip()[:48]})
+    if len(ch) >= 3:
+        plan["chapters"] = ch
+    log.info("🎙️ Podcast : titre « %s », %d chapitres repris de l'épisode", plan.get("title", "")[:60], len(ch))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="montage")
     ap.add_argument("--video", required=True)
@@ -224,6 +261,7 @@ def main(argv=None) -> int:
                  n_rule, tc(speech_s), opts["_per_video"])
         plan = ask(ai, lang, sents, att, notes, opts) if sents else {"visuals": [], "inserts": [], "press": [], "chapters": [],
                                                                      "emphasis": {}, "hook": "", "outro": ""}
+    _podcast(plan, sents)
     save_json(work / "plan_ia.json", plan)
     log.info("Plan : %d visuel(s), %d vidéo(s) jointe(s), %d recherche(s) presse, %d chapitre(s)", len(plan["visuals"]),
              len(plan["inserts"]), len(plan["press"]), len(plan["chapters"]))
