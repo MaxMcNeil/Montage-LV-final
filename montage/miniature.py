@@ -16,6 +16,8 @@ description (plan éditorial) : zéro requête supplémentaire, tes quotas ne bo
 Jamais bloquant : au moindre souci, pas de miniature (le montage n'est pas touché)."""
 from __future__ import annotations
 
+import re
+
 import logging
 import subprocess
 from pathlib import Path
@@ -117,6 +119,10 @@ def _cover(im: Image.Image, w: int, h: int) -> Image.Image:
     return ImageOps.fit(im.convert("RGB"), (w, h), Image.LANCZOS, centering=(0.5, 0.4))
 
 
+# Mots bannis de TOUTES les miniatures (toutes chaînes, toutes langues) : « LIVE MAINTENANT », « EN DIRECT », « مباشر »…
+SANS_LIVE = re.compile(r"(?i)\b(?:live|lives|maintenant|now|en\s+direct|direct|in\s+diretta|diretta)\b|(?:مباشرة?|الآن|لايف)|[●🔴]")
+
+
 def _text(d: ImageDraw.ImageDraw, text: str, box, rtl_ok: bool, center: bool = False, max_lines: int = 3) -> None:
     x0, y0, bw, bh = box
     text = text if has_rtl(text) else text.upper()
@@ -141,7 +147,7 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
     toi à gauche, bandeau EN DIRECT). Renvoie une phrase pour PLAN.md (⚠ si rien fait)."""
     live = fmt == "direct"
     work.mkdir(parents=True, exist_ok=True)
-    text = " ".join((text or "").split())
+    text = " ".join(SANS_LIVE.sub(" ", text or "").split()).strip(" :–—-|·,")   # jamais « LIVE MAINTENANT », « EN DIRECT », « مباشر »… sur une miniature
     if not text:
         return "⚠ miniature non faite : pas de texte (l'IA n'a pas répondu)"
     canvas = Image.new("RGB", (W, H), C.NAVY_DEEP)
@@ -188,7 +194,7 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
         canvas.paste(lg, (x0 - 22 if left_me else 28, 24), lg)
         top = 24 + lg.height + 16
     d = ImageDraw.Draw(canvas)
-    if live:               # bandeau rouge « EN DIRECT » sous le logo, côté texte
+    if live and False:     # bandeau « EN DIRECT » / « مباشر » BANNI des miniatures (consigne du 15/12/2026)
         lab = "مباشر" if rtl else "EN DIRECT"
         fb = _font("sans", 46, True, lab)
         tw = d.textlength(_shape(lab), font=fb, **_kw(lab))
