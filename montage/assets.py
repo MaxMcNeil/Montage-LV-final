@@ -248,13 +248,24 @@ def describe_attachments(att: list, ai, work: Path, lang: str) -> None:
                 + (" : le SUJET de la vidéo (qui parle, quel événement, quelle date — aide-toi du nom du fichier et de "
                    "ses paroles ci-dessus), JAMAIS un détail de l'image (un enfant, une foule, un décor)"
                    if a["kind"] != "image" else "") + f"\", \"document\": true si c'est une capture d'écran, "
-                f"un document, un logo ou un graphique (à ne pas rogner), \"generique\": true si c'est un générique, un "
+                f"un document, un logo ou un graphique (à ne pas rogner), \"zone\": SEULEMENT pour une capture d'écran ou un document, "
+                f"le cadre du CONTENU UTILE en pourcentages de l'image [gauche, haut, droite, bas] (ex. [0, 8, 100, 72]) : le "
+                f"tweet, l'article, le message, le chiffre, le graphique dont on parle — SANS la barre d'état du téléphone "
+                f"(heure, batterie), la barre de navigation, la barre d'adresse du navigateur, les menus et boutons de "
+                f"l'appli, les publicités et les marges vides ; [0, 0, 100, 100] si tout est utile, \"generique\": true si c'est un générique, un "
                 f"jingle, une intro ou un logo animé de chaîne, un écran « abonnez-vous » (pas un vrai contenu)}}",
-                image=("image/jpeg", _jpeg_bytes(img)), media_key=f"v2|{a['name']}|{os.path.getsize(a['path'])}")
+                image=("image/jpeg", _jpeg_bytes(img)), media_key=f"v3|{a['name']}|{os.path.getsize(a['path'])}")
             if isinstance(j, dict):
                 a["description"] = str(j.get("description") or "")[:400]
                 a["label"] = str(j.get("label") or "")[:60]
                 a["contain"] = bool(j.get("document"))
+                z = j.get("zone")
+                try:                                   # zone utile d'une capture : gardée si elle a du sens
+                    z = [max(0.0, min(100.0, float(v))) for v in z][:4] if isinstance(z, list) and len(z) == 4 else None
+                    if z and z[2] - z[0] >= 25 and z[3] - z[1] >= 15 and (z[2] - z[0]) * (z[3] - z[1]) < 9600:
+                        a["zone"] = z
+                except (TypeError, ValueError):
+                    pass
                 if a["kind"] != "image" and j.get("generique"):   # générique / jingle : jamais monté
                     a["head_skip"] = min(a.get("duration", 0) * 0.25, 15.0)
                     log.info("vidéo jointe %s : générique au début → passé (%.0f s)", a["name"], a["head_skip"])
