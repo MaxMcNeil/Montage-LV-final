@@ -231,6 +231,8 @@ def main(argv=None) -> int:
 
     # 2) pièces jointes + plan éditorial
     ai = AI()
+    from . import photo_presse as _pp
+    _pp.VERIF = ai          # l'IA regarde chaque photo de personne avant qu'elle entre au montage
     att = list_attachments(Path(a.attachments))
     cuts = {}
     try:  # passages imposés : « discours.mp4 = 1:20-1:45 » dans la description
@@ -299,7 +301,9 @@ def main(argv=None) -> int:
                 if opts["images_web"] == "non":
                     continue
                 wl = [v.get("wiki_lang") or lang, lang]
-                img = wiki_image(v["query"], wl, work / "web" / f"wiki_{n}")
+                img = wiki_image(v["query"], wl, work / "web" / f"wiki_{n}",
+                                 role=(v.get("sublabel") or "") if kind == "person" else "",
+                                 personne=True if kind == "person" else None)
                 if not img:
                     log.info("  pas de photo de presse pour « %s »", v["query"])
                     continue
