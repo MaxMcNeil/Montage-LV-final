@@ -475,6 +475,20 @@ def chaine():
             ok.append(str(f.relative_to(jd)))
         (IN / "joints-utilises.txt").write_text("\n".join(ok) + ("\n" if ok else ""), encoding="utf-8")
         print(f"Dossier « {joints} » : {len(ok)} fichier(s) → " + ", ".join(ok))
+    # tes captures / photos / vidéos déposées dans une RELEASE de ce dépôt (n'importe quel nom, ex. « Pour_Montages »,
+    # moins de 3 jours, pas encore utilisée) : prises aussi en chaîne — avant, seul le dossier Drive était lu
+    consumed = []
+    for t in waiting_releases(set()):
+        got = from_release(t, RAW / f"attente_{re.sub(r'[^A-Za-z0-9_-]', '_', t)}")
+        got = [g for g in got if MEDIA_RE.search(g.name) and not is_mine(g.name)]
+        if not got:
+            continue
+        consumed.append(t)
+        for f in got:
+            n += 1
+            shutil.move(str(f), ATT / f"{n:02d}_{f.name}")
+        print(f"Release « {t} » : {len(got)} pièce(s) jointe(s) → " + ", ".join(g.name for g in got))
+    out("consumed", " ".join(consumed))
     passages_commentaire(joints)
     ext = main_video.suffix.lower() if is_video(main_video) else ".mp4"
     dst = IN / f"video{ext}"

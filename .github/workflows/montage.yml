@@ -476,6 +476,16 @@ jobs:
           BASE: ${{ steps.fetch.outputs.base }}
         run: bash scripts/chaine_suite.sh publier
 
+      - name: Chaîne — releases de pièces jointes utilisées → marquées ✅ (jamais reprises dans la vidéo suivante)
+        if: env.CHAINE_ID != '' && steps.pubc.outcome == 'success' && steps.fetch.outputs.consumed != ''
+        continue-on-error: true
+        env:
+          CONSUMED: ${{ steps.fetch.outputs.consumed }}
+        run: |
+          for t in $CONSUMED; do
+            bash scripts/release-status.sh "$t" ok "pièces jointes utilisées par le montage du $(date -u +%d/%m/%Y) — réutilisables en écrivant « $t » dans le champ pieces_jointes" || true
+          done
+
       - name: Publication automatique (liveYOUTUBE-AUTO) — direct vertical immédiat + Première horizontale ≤ 48 h
         # VERTICALE → direct tout de suite sur la chaîne de sa langue ; HORIZONTALE → Première au pic d'audience (≤ 48 h),
         # avec miniature, fiche, mots-clés, catégorie, langue. Jamais bloquant : le montage est déjà publié.
