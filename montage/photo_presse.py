@@ -25,6 +25,15 @@ EXCLUS = ("wikipedia.", "wikimedia.", "wikidata.", "wikiwand.", "shutterstock.",
           "dreamstime.", "depositphotos.", "123rf.", "stock.adobe.", "adobestock.", "pinterest.", "pinimg.", "facebook.",
           "fbcdn.", "instagram.", "lookaside.", "tiktok.", "x.com", "twimg.", "freepik.", "vectorstock.", "canstockphoto.",
           "bigstockphoto.", "pond5.", "storyblocks.", "fotolia.", "agefotostock.", "bing.com", "msn.com/_", "gstatic.")
+# jamais pour illustrer une personne ou un fait d'actualité : dessins animés, jeunesse, fonds d'écran, fan-art, jouets
+HORS_SUJET = ("pbskids.", "pbs.org/kids", "cbeebies", "bbc.co.uk/cbbc", "nickjr.", "nick.com", "disney", "cartoonnetwork.",
+              "fandom.", "wallpaper", "deviantart.", "artstation.", "pixiv.", "redbubble.", "teepublic.", "zazzle.", "etsy.",
+              "amazon.", "ebay.", "aliexpress.", "toys", "lego.", "mattel.", "thomasandfriends", "curiousgeorge",
+              "imdb.", "themoviedb.", "rottentomatoes.", "spotify.", "genius.com", "last.fm", "billboard.")
+MOTS_HORS = re.compile(r"\b(?:cartoon|dessin anim[ée]|animated|kids?|enfants?|wallpapers?|fond d'[ée]cran|toy|jouet|"
+                       r"fan ?art|clipart|illustration|vector|mascot|mascotte|coloriage|coloring|meme|lyrics|paroles|"
+                       r"album|concert|tour|fashion|mode)\b", re.I)
+VERIF = None          # IA du montage (vision) : branchée par __main__ ; sans elle, contrôle par le nom seulement
 MARCHES = {"fr": ("fr-FR", "FR"), "ar": ("ar-SA", "SA"), "it": ("it-IT", "IT"), "en": ("en-US", "US")}
 _DEJA: set = set()          # une même photo n'apparaît jamais deux fois dans la vidéo
 
@@ -121,7 +130,55 @@ def _telecharge(u: str, dest: Path, lang: str) -> bool:
     return True
 
 
-def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None) -> dict | None:
+def _sans_accent(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", (s or "").lower()) if not unicodedata.combining(c))
+
+
+def _noms(q: str) -> list[str]:
+    """Noms de famille à retrouver : « Harry S. Truman » → [truman] ; « Macron et Merz » → [macron, merz]."""
+    out = []
+    for part in re.split(r"\s+(?:et|and|e|و)\s+", q):
+        w = [x for x in re.findall(r"[\w'’-]+", _sans_accent(part)) if len(x) > 2]
+        if w:
+            out.append(w[-1])
+    return out
+
+
+def _hors_sujet(c: dict) -> bool:
+    txt = f"{c.get('img', '')} {c.get('page', '')}".lower()
+    return any(x in txt for x in HORS_SUJET) or bool(MOTS_HORS.search(c.get("title") or ""))
+
+
+def _nomme(c: dict, noms: list[str]) -> bool:
+    """La photo vient-elle d'une page qui NOMME bien la (les) personne(s) ? (titre, adresse de la page ou de l'image)
+    « Thomas Braden » ne doit jamais donner Thomas le petit train, ni « Harry S. Truman » Harry Styles."""
+    txt = _sans_accent(f"{c.get('title', '')} {c.get('page', '')} {c.get('img', '')}").replace("-", " ").replace("_", " ")
+    return all(re.search(rf"\b{re.escape(n)}\b", txt) for n in noms)
+
+
+def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
+    """L'IA regarde la photo : est-ce une VRAIE photo de cette personne ? None = IA indisponible (on garde le contrôle
+    par le nom)."""
+    if VERIF is None or not getattr(VERIF, "ok", False):
+        return None
+    try:
+        j = VERIF.json(f"Regarde cette image. Est-ce une PHOTOGRAPHIE RÉELLE de {qui}{f' ({role})' if role else ''} — "
+                       f"la vraie personne, pas un homonyme, pas une célébrité qui porte le même prénom, pas un dessin "
+                       f"animé, un jouet, une illustration ou un mème ? Pour une personnalité historique, une photo "
+                       f"d'archive en noir et blanc convient. Réponds en JSON : {{\"ok\": true}} ou {{\"ok\": false, "
+                       f"\"vu\": \"ce que montre l'image en 5 mots\"}}",
+                       image=("image/jpeg", Path(path).read_bytes()), media_key=f"photo-ok|{qui}|{Path(path).stat().st_size}")
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(j, dict) or "ok" not in j:
+        return None
+    if not j.get("ok"):
+        log.info("  photo refusée pour « %s » : %s", qui, str(j.get("vu") or "pas la bonne personne")[:60])
+    return bool(j.get("ok"))
+
+
+def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None, role: str = "") -> dict | None:
     """La photo de presse la plus proche de « query ». personne=True : d'abord les photos de la (des) personne(s) ;
     sinon d'abord l'image principale des articles qui parlent du sujet."""
     q = re.sub(r"\s+", " ", str(query or "")).strip()
@@ -129,19 +186,39 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
         return None
     dest = Path(dest).with_suffix(".jpg")
     if personne is None:   # « Prénom Nom » (ou deux noms) → personne
-        personne = bool(re.fullmatch(r"(?:[A-ZÀ-Ý][\w'’-]+\s+){1,3}[A-ZÀ-Ý][\w'’-]+(?:\s+(?:et|and|e|و)\s+.+)?", q))
+        personne = bool(re.fullmatch(r"(?:[A-ZÀ-Ý][\w'’.-]*\s+){1,3}[A-ZÀ-Ý][\w'’-]+(?:\s+(?:et|and|e|و)\s+.+)?", q))
+
+    noms = _noms(q) if personne else []
+    vus = {"ia": 0}
+
+    def bonne(c: dict) -> bool:
+        """Candidate acceptable AVANT téléchargement : jamais jeunesse / fond d'écran / fan-art ; pour une personne, la page
+        doit la nommer (nom de famille)."""
+        return not _hors_sujet(c) and (not noms or _nomme(c, noms))
+
+    def validee() -> bool:
+        """APRÈS téléchargement, pour une personne : l'IA confirme que c'est bien elle (3 regards au plus par personne)."""
+        if not personne or vus["ia"] >= 3:
+            return True
+        vus["ia"] += 1
+        ok = _vue_par_ia(dest, q, role)
+        return ok is not False
 
     def par_images():
-        for c in _bing_images(q, lang):
-            if _telecharge(c["img"], dest, lang):
+        recherche = f"{q} {role}".strip() if personne and role else q
+        for c in _bing_images(recherche, lang) + (_bing_images(q, lang) if recherche != q else []):
+            if bonne(c) and _telecharge(c["img"], dest, lang) and validee():
                 return {"path": str(dest), "title": c["title"] or q, "credit": _host(c["page"]) or _host(c["img"]),
                         "url": c["page"]}
         return None
 
     def par_articles():
         for a in _bing_news(q, lang):
+            c = {"title": a.get("title") or "", "page": a.get("page") or "", "img": ""}
+            if not bonne(c):
+                continue
             for u in (_og(a["page"], lang), a.get("thumb") or ""):
-                if _telecharge(u, dest, lang):
+                if _telecharge(u, dest, lang) and validee():
                     return {"path": str(dest), "title": a["title"] or q, "credit": _host(a["page"]), "url": a["page"]}
         return None
 

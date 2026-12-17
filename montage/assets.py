@@ -329,11 +329,11 @@ def _title_names(title: str, query: str) -> bool:
     return bool(q_) and all(w in t_ or any(x.startswith(w) or w.startswith(x) for x in t_ if len(x) > 3) for w in q_)
 
 
-def wiki_image(query: str, langs: list[str], dest: Path) -> dict | None:
+def wiki_image(query: str, langs: list[str], dest: Path, role: str = "", personne: bool | None = None) -> dict | None:
     """PHOTO DE PRESSE la plus proche de ce que tu dis (jamais Wikipédia / Wikimedia : montage/photo_presse.py).
     Le nom est gardé pour ne rien casser chez les appelants."""
     from .photo_presse import photo_presse
-    return photo_presse(query, (langs or ["fr"])[0] or "fr", dest)
+    return photo_presse(query, (langs or ["fr"])[0] or "fr", dest, personne=personne, role=role)
 
 
 def _ancienne_wiki_image(query: str, langs: list[str], dest: Path) -> dict | None:   # plus utilisée (Wikimedia)
