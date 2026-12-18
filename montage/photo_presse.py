@@ -157,27 +157,70 @@ def _nomme(c: dict, noms: list[str]) -> bool:
     return all(re.search(rf"\b{re.escape(n)}\b", txt) for n in noms)
 
 
-def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
-    """L'IA regarde la photo : est-ce une VRAIE photo de cette personne ? None = IA indisponible (on garde le contrôle
-    par le nom)."""
+def _memes_noms(attendu: str, vu: str) -> bool:
+    """« attendu » et « vu » désignent-ils la même personne ? Tous les mots du nom le plus court doivent se retrouver
+    (orthographe proche tolérée : el-Sisi / al-Sissi) dans le plus long. Aucun mot en commun → personne différente."""
+    from difflib import SequenceMatcher
+
+    def mots(x):
+        x = re.sub(r"\b(?:el|al)[-\s]", "", _n(x))
+        return [w[2:] if w.startswith("ال") and len(w) > 4 else w for w in x.replace("-", " ").split() if len(w) > 1]
+    a, b = mots(attendu), mots(vu)
+    if not a or not b:
+        return False
+    court, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    return all(any(SequenceMatcher(None, t, u).ratio() >= 0.8 for u in long_) for t in court)
+
+
+def _sans_visage(path: Path) -> bool | None:
+    """Photo d'un LIEU / FAIT / OBJET : refusée si un visage de personne y domine (on ne sait pas qui c'est — jamais
+    le visage d'un inconnu ou d'une personnalité au hasard à côté d'une affaire). None = IA indisponible."""
     if VERIF is None or not getattr(VERIF, "ok", False):
         return None
     try:
-        j = VERIF.json(f"Regarde cette image. Est-ce une PHOTOGRAPHIE RÉELLE de {qui}{f' ({role})' if role else ''} — "
-                       f"la vraie personne, pas un homonyme, pas une célébrité qui porte le même prénom, pas un dessin "
-                       f"animé, un jouet, une illustration ou un mème ? Elle doit être LE SUJET PRINCIPAL de la photo "
-                       f"(au premier plan, la plus visible) : si une AUTRE personnalité domine l'image (ex. un religieux, "
-                       f"un autre dirigeant au centre), réponds non. Pour une personnalité historique, une photo "
-                       f"d'archive en noir et blanc convient. Réponds en JSON : {{\"ok\": true}} ou {{\"ok\": false, "
-                       f"\"vu\": \"ce que montre l'image en 5 mots\"}}",
-                       image=("image/jpeg", Path(path).read_bytes()), media_key=f"photo-ok|{qui}|{Path(path).stat().st_size}")
+        j = VERIF.json("Regarde cette image. Un ou plusieurs VISAGES de personnes y sont-ils bien visibles et "
+                       "reconnaissables (portrait, personne au premier plan, foule de près) ? Une silhouette lointaine, "
+                       "de dos ou floue ne compte pas. Réponds en JSON : {\"visage\": true|false}",
+                       image=("image/jpeg", Path(path).read_bytes()), media_key="visage|" + __import__("hashlib").md5(Path(path).read_bytes()).hexdigest())
     except Exception:  # noqa: BLE001
         return None
-    if not isinstance(j, dict) or "ok" not in j:
+    if not isinstance(j, dict) or "visage" not in j:
         return None
-    if not j.get("ok"):
-        log.info("  photo refusée pour « %s » : %s", qui, str(j.get("vu") or "pas la bonne personne")[:60])
-    return bool(j.get("ok"))
+    if j.get("visage"):
+        log.info("  photo refusée : un visage non vérifié y domine")
+    return not j.get("visage")
+
+
+def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
+    """IDENTIFICATION À L'AVEUGLE : l'IA dit QUI est sur la photo SANS qu'on lui souffle le nom attendu (sinon elle
+    confirme n'importe quoi). La photo n'est gardée que si le nom qu'elle donne est celui de la personne citée, avec
+    certitude. Personne inconnue du grand public, autre personne, doute, IA indisponible → photo refusée (jamais le
+    visage d'un innocent sur une affaire d'escroquerie). None = IA indisponible (traité comme un refus)."""
+    if VERIF is None or not getattr(VERIF, "ok", False):
+        return None
+    try:
+        j = VERIF.json("Regarde cette image. Qui est la personne PRINCIPALE (au premier plan, la plus visible) ? "
+                       "Identifie-la par son VISAGE uniquement : ignore tout texte, légende, nom ou logo écrit dans "
+                       "l'image. Si tu ne reconnais pas ce visage avec certitude comme celui d'une personnalité publique "
+                       "précise, mets un nom vide — ne devine JAMAIS. Dis aussi si c'est une vraie photographie (pas un "
+                       "dessin, un jouet, un mème, un montage). Réponds en JSON : {\"nom_latin\": \"…\", \"nom_arabe\": "
+                       "\"…\", \"certitude\": 0-100, \"photo_reelle\": true|false, \"autre_personnalite_dominante\": "
+                       "true|false}",
+                       image=("image/jpeg", Path(path).read_bytes()), media_key="photo-id|" + __import__("hashlib").md5(Path(path).read_bytes()).hexdigest())
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(j, dict):
+        return None
+    vu = " / ".join(x for x in (str(j.get("nom_latin") or "").strip(), str(j.get("nom_arabe") or "").strip()) if x)
+    try:
+        cert = float(j.get("certitude") or 0)
+    except (TypeError, ValueError):
+        cert = 0.0
+    ok = (bool(vu) and cert >= 70 and j.get("photo_reelle") is not False and not j.get("autre_personnalite_dominante")
+          and any(_memes_noms(qui, x) for x in (j.get("nom_latin") or "", j.get("nom_arabe") or "") if x))
+    log.info("  photo %s pour « %s » : l'IA y voit « %s » (certitude %s)", "GARDÉE" if ok else "refusée", qui,
+             vu or "personne de connu", int(cert))
+    return ok
 
 
 PERSONNES: set = set()   # noms de personnes connus par le plan du montage (normalisés) — branché par __main__
@@ -225,6 +268,9 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
     if personne is None:   # « Prénom Nom » (ou deux noms) → personne ; arabe / autre écriture sans majuscules : voir est_personne
         personne = est_personne(q)
 
+    if VERIF is None or not getattr(VERIF, "ok", False):
+        log.info("  photo presse « %s » : IA de vérification indisponible → aucune photo (cartes à la place)", q)
+        return None
     noms = _noms(q) if personne else []
     vus = {"ia": 0}
 
@@ -235,15 +281,18 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
 
     def validee() -> bool:
         """APRÈS téléchargement, pour une personne : l'IA confirme que c'est bien elle (3 regards au plus par personne)."""
-        if not personne or vus["ia"] >= 3:
-            return True
+        if vus["ia"] >= 4:     # 4 photos refusées : on arrête, pas de photo (jamais « au hasard » après les refus)
+            return False
         vus["ia"] += 1
-        ok = _vue_par_ia(dest, q, role)
-        return ok is not False
+        if not personne:       # lieu / fait / objet : jamais un visage non vérifié ; IA indisponible = pas de photo
+            return _sans_visage(dest) is True
+        return _vue_par_ia(dest, q, role) is True    # IA indisponible ou doute = REFUS (sécurité juridique)
 
     def par_images():
         recherche = f"{q} {role}".strip() if personne and role else q
         for c in _bing_images(recherche, lang) + (_bing_images(q, lang) if recherche != q else []):
+            if vus["ia"] >= 4:
+                break
             if bonne(c) and _telecharge(c["img"], dest, lang) and validee():
                 return {"path": str(dest), "title": c["title"] or q, "credit": _host(c["page"]) or _host(c["img"]),
                         "url": c["page"], "personne": personne}
@@ -254,6 +303,8 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
             c = {"title": a.get("title") or "", "page": a.get("page") or "", "img": ""}
             if not bonne(c):
                 continue
+            if vus["ia"] >= 4:
+                break
             for u in (_og(a["page"], lang), a.get("thumb") or ""):
                 if _telecharge(u, dest, lang) and validee():
                     return {"path": str(dest), "title": a["title"] or q, "credit": _host(a["page"]), "url": a["page"],
