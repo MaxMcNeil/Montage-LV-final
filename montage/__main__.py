@@ -314,12 +314,21 @@ def main(argv=None) -> int:
                 img = wiki_image(v["query"], wl, work / "web" / f"wiki_{n}",
                                  role=(v.get("sublabel") or "") if kind == "person" else "",
                                  personne=True if kind == "person" else None)
-                if not img:
+                if not img and kind == "person":
+                    # AUCUNE photo vérifiée de cette personne (inconnue du grand public, doute, IA indisponible) :
+                    # une carte nom + fonction à la place — jamais le visage de quelqu'un d'autre
+                    nom_ = v.get("label") or v["query"]
+                    data = {"text": nom_, "label": v.get("sublabel", ""), "sublabel": ""}
+                    v["kind"] = kind = "figure"
+                    v["source"] = "carte nom (pas de photo vérifiée de cette personne)"
+                    log.info("  « %s » : pas de photo vérifiée → carte nom + fonction", nom_)
+                elif not img:
                     log.info("  pas de photo de presse pour « %s »", v["query"])
                     continue
-                data["image"] = open_image(img["path"])
-                data["credit"] = f"{C.ui(lang, 'photo')} : {img['credit']}"
-                v["source"] = f"photo de presse — {img['title']} ({img['credit']}) {img.get('url', '')}"
+                else:
+                    data["image"] = open_image(img["path"])
+                    data["credit"] = f"{C.ui(lang, 'photo')} : {img['credit']}"
+                    v["source"] = f"photo de presse — {img['title']} ({img['credit']}) {img.get('url', '')}"
             if kind not in ("figure", "quote") and data.get("image") is None:
                 continue
             v["asset"] = render_panel(kind, pw, ph, data, pdir, f"v{n:02d}")
