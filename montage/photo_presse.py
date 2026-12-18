@@ -193,7 +193,7 @@ def est_personne(q: str) -> bool:
     """« q » est-il le nom d'une PERSONNE ? Latin : « Prénom Nom » en majuscules. Arabe (pas de majuscules) et autres
     écritures : un nom déjà connu comme personne par le plan, sinon l'IA (une petite question, mémorisée)."""
     q2 = re.sub(r"\b(?:el|al)-(?=[A-Z])", "", q)    # particules des noms : « el-Sisi », « bin Salman », « de Gaulle »
-    q2 = re.sub(r"\b(?:bin|ben|ibn|bint|abu|von|van|del|da|di|de(?!\s+la\b))\s+(?=[A-ZÀ-Ý])", "", q2)
+    q2 = re.sub(r"\b(?:bin|ben|ibn|bint|abu|von|van|del|da|di)\s+(?=[A-ZÀ-Ý])", "", q2)
     if re.fullmatch(r"(?:[A-ZÀ-Ý][\w'’.-]*\s+){1,3}[A-ZÀ-Ý][\w'’-]+(?:\s+(?:et|and|e|و)\s+.+)?", q2):
         return True
     if re.search(r"[A-Za-zÀ-ÿ]", q) or not (2 <= len(q.split()) <= 5):
