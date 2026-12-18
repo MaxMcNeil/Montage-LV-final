@@ -165,7 +165,9 @@ def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
     try:
         j = VERIF.json(f"Regarde cette image. Est-ce une PHOTOGRAPHIE RÉELLE de {qui}{f' ({role})' if role else ''} — "
                        f"la vraie personne, pas un homonyme, pas une célébrité qui porte le même prénom, pas un dessin "
-                       f"animé, un jouet, une illustration ou un mème ? Pour une personnalité historique, une photo "
+                       f"animé, un jouet, une illustration ou un mème ? Elle doit être LE SUJET PRINCIPAL de la photo "
+                       f"(au premier plan, la plus visible) : si une AUTRE personnalité domine l'image (ex. un religieux, "
+                       f"un autre dirigeant au centre), réponds non. Pour une personnalité historique, une photo "
                        f"d'archive en noir et blanc convient. Réponds en JSON : {{\"ok\": true}} ou {{\"ok\": false, "
                        f"\"vu\": \"ce que montre l'image en 5 mots\"}}",
                        image=("image/jpeg", Path(path).read_bytes()), media_key=f"photo-ok|{qui}|{Path(path).stat().st_size}")
@@ -178,6 +180,41 @@ def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
     return bool(j.get("ok"))
 
 
+PERSONNES: set = set()   # noms de personnes connus par le plan du montage (normalisés) — branché par __main__
+_EST_P: dict = {}
+
+
+def _n(s: str) -> str:
+    from .util import norm
+    return norm(s)
+
+
+def est_personne(q: str) -> bool:
+    """« q » est-il le nom d'une PERSONNE ? Latin : « Prénom Nom » en majuscules. Arabe (pas de majuscules) et autres
+    écritures : un nom déjà connu comme personne par le plan, sinon l'IA (une petite question, mémorisée)."""
+    q2 = re.sub(r"\b(?:el|al)-(?=[A-Z])", "", q)    # particules des noms : « el-Sisi », « bin Salman », « de Gaulle »
+    q2 = re.sub(r"\b(?:bin|ben|ibn|bint|abu|von|van|del|da|di|de(?!\s+la\b))\s+(?=[A-ZÀ-Ý])", "", q2)
+    if re.fullmatch(r"(?:[A-ZÀ-Ý][\w'’.-]*\s+){1,3}[A-ZÀ-Ý][\w'’-]+(?:\s+(?:et|and|e|و)\s+.+)?", q2):
+        return True
+    if re.search(r"[A-Za-zÀ-ÿ]", q) or not (2 <= len(q.split()) <= 5):
+        return False
+    k = _n(q)
+    if k in PERSONNES or any(k and (k in x or x in k) and len(x.split()) >= 2 for x in PERSONNES):
+        return True
+    if k in _EST_P:
+        return _EST_P[k]
+    r = False
+    if VERIF is not None and getattr(VERIF, "ok", False):
+        try:
+            j = VERIF.json(f"« {q} » est-il le nom d'une PERSONNE réelle (personnalité, dirigeant, individu) — et pas une "
+                           f"institution, un lieu, un objet ou un concept ? Réponds en JSON : {{\"personne\": true|false}}")
+            r = bool(isinstance(j, dict) and j.get("personne"))
+        except Exception:  # noqa: BLE001
+            r = False
+    _EST_P[k] = r
+    return r
+
+
 def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None, role: str = "") -> dict | None:
     """La photo de presse la plus proche de « query ». personne=True : d'abord les photos de la (des) personne(s) ;
     sinon d'abord l'image principale des articles qui parlent du sujet."""
@@ -185,8 +222,8 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
     if not q:
         return None
     dest = Path(dest).with_suffix(".jpg")
-    if personne is None:   # « Prénom Nom » (ou deux noms) → personne
-        personne = bool(re.fullmatch(r"(?:[A-ZÀ-Ý][\w'’.-]*\s+){1,3}[A-ZÀ-Ý][\w'’-]+(?:\s+(?:et|and|e|و)\s+.+)?", q))
+    if personne is None:   # « Prénom Nom » (ou deux noms) → personne ; arabe / autre écriture sans majuscules : voir est_personne
+        personne = est_personne(q)
 
     noms = _noms(q) if personne else []
     vus = {"ia": 0}
@@ -209,7 +246,7 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
         for c in _bing_images(recherche, lang) + (_bing_images(q, lang) if recherche != q else []):
             if bonne(c) and _telecharge(c["img"], dest, lang) and validee():
                 return {"path": str(dest), "title": c["title"] or q, "credit": _host(c["page"]) or _host(c["img"]),
-                        "url": c["page"]}
+                        "url": c["page"], "personne": personne}
         return None
 
     def par_articles():
@@ -219,7 +256,8 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
                 continue
             for u in (_og(a["page"], lang), a.get("thumb") or ""):
                 if _telecharge(u, dest, lang) and validee():
-                    return {"path": str(dest), "title": a["title"] or q, "credit": _host(a["page"]), "url": a["page"]}
+                    return {"path": str(dest), "title": a["title"] or q, "credit": _host(a["page"]), "url": a["page"],
+                            "personne": personne}
         return None
 
     for f in ((par_images, par_articles) if personne else (par_articles, par_images)):
