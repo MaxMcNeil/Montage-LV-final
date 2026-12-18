@@ -284,9 +284,19 @@ def main(argv=None) -> int:
             brand.setdefault("notes", []).extend("🎯 " + x for x in p_notes)
     except Exception as e:  # noqa: BLE001 - bonus : jamais bloquant
         log.warning("pertinence abandonnée : %s", e)
+    # personnes connues du plan (l'arabe n'a pas de majuscules : sert à reconnaître un nom de personne plus loin)
+    from .util import norm as _nrm
+    for v in plan["visuals"]:
+        if v.get("kind") == "person":
+            _pp.PERSONNES.update(_nrm(x) for x in (v.get("query"), v.get("label")) if x)
+    for c in plan.get("press") or []:
+        if c.get("type") == "person" and c.get("target"):
+            _pp.PERSONNES.add(_nrm(c["target"]))
     for n, v in enumerate(plan["visuals"]):
         data = {"label": v.get("label", ""), "sublabel": v.get("sublabel", ""), "text": v.get("text", "")}
         kind = v["kind"]
+        if kind == "person" and not nom_dit(v, sents, ai, lang):
+            continue
         try:
             if kind == "attachment":
                 x = by_id[v["attachment"]]
@@ -567,6 +577,12 @@ def main(argv=None) -> int:
             img_ = wiki_image(query_, [lang, "en"], work / "web" / f"wiki_r{k_}")
             if not img_:
                 return None
+            if img_.get("personne"):   # photo d'une PERSONNE : légende = son nom (jamais le titre d'un article sur quelqu'un d'autre)
+                data_ = {"label": query_, "sublabel": "", "text": "", "image": open_image(img_["path"]),
+                         "credit": f"{C.ui(lang, 'photo')} : {img_['credit']}"}
+                return {"kind": "person", "query": query_, "s0": s_, "s1": s_, "trigger": "", "priority": 2, "label": query_,
+                        "source": f"photo de presse — {img_['title']} ({img_['credit']}) {img_.get('url', '')}",
+                        "asset": render_panel("person", pw, ph, data_, pdir, f"wikir{k_}")}
             # légende = le titre de presse de la photo (jamais la recherche brute « logo TikTok », « impôt taxes »)
             lab_ = re.split(r"\s+[|–—-]\s+(?=[^|–—-]{2,40}$)", str(img_.get("title") or "").strip())[0].strip(" «»\"'")
             if not (12 <= len(lab_) <= 90) or lab_.lower() == query_.lower():
@@ -1569,6 +1585,57 @@ def kw_card_fallback(ai, words, sents, kw_info, inserts, att, plan, orient, work
                   why=f"pas d'extrait vidéo ({old or 'aucun passage'}) → carte à la place")
         log.info("Mot-clé « %s » : carte insérée (%s)", it["phrase"], how)
 
+
+
+NOM_DIT = """Passage d'une vidéo (langue « {lang} ») :
+« {passage} »
+Le montage veut afficher la photo de « {nom} »{role}. Est-ce EXACTEMENT la personne dont parle l'orateur ici ?
+Attention aux homonymes : même nom de famille mais AUTRE prénom = autre personne (ex. on dit « أيمن مرسي », ce n'est PAS
+« محمد مرسي »). Une personnalité appelée seulement par son nom connu (« السيسي », « Macron ») compte comme citée.
+Réponds en JSON : {{"ok": true}} ou {{"ok": false, "nom_dit": "le nom complet tel que prononcé, ou vide"}}"""
+
+
+def nom_dit(v: dict, sents: list, ai, lang: str) -> bool:
+    """Visuel « personne » : la personne affichée doit être CELLE que tu nommes (jamais une célébrité au même nom de
+    famille). Tous les mots du nom présents près du passage → OK. Sinon l'IA tranche ; si tu parlais d'un autre
+    (ex. « أيمن مرسي » au lieu de « محمد مرسي »), le visuel cherche CE nom-là (souvent un particulier : pas de photo,
+    rien d'affiché plutôt qu'un faux)."""
+    from .util import norm as _nrm
+    nom = str(v.get("query") or v.get("label") or "").strip()
+    if not nom or not sents:
+        return True
+    s0, s1 = int(v.get("s0") or 0), int(v.get("s1") or v.get("s0") or 0)
+    win = [s_ for s_ in sents if s0 - 2 <= s_["i"] <= s1 + 2] or sents
+    passage = " ".join(s_["text"] for s_ in win)
+    mots = set(_nrm(passage).split())
+    sans_al = lambda w: w[2:] if w.startswith("ال") and len(w) > 4 else w
+    mots |= {sans_al(w) for w in mots}
+    for cand in (nom, str(v.get("label") or "")):
+        toks = [t for t in _nrm(cand).split() if len(t) > 1]
+        latin_c, latin_p = bool(re.search(r"[a-z]", " ".join(toks))), bool(re.search(r"[a-z]", " ".join(mots)))
+        if toks and latin_c == latin_p:
+            if all(t in mots or sans_al(t) in mots for t in toks):
+                return True
+            break
+    else:
+        return True        # nom écrit dans une autre écriture que ta parole : contrôle impossible, on garde
+    if not (ai and getattr(ai, "ok", False)):
+        return True
+    try:
+        j = ai.json(NOM_DIT.format(lang=lang, passage=passage[:1500], nom=nom,
+                                   role=f" ({v['sublabel']})" if v.get("sublabel") else ""))
+    except Exception:  # noqa: BLE001
+        return True
+    if not isinstance(j, dict) or j.get("ok") is not False:
+        return True
+    autre = str(j.get("nom_dit") or "").strip()
+    if autre and _nrm(autre) != _nrm(nom):
+        log.info("  visuel personne : « %s » → tu parles de « %s » (photo cherchée pour ce nom)", nom, autre)
+        v["query"] = v["label"] = autre
+        v["sublabel"] = v.get("sublabel") or ""
+        return True
+    log.info("  visuel personne « %s » retiré : ce n'est pas la personne dont tu parles", nom)
+    return False
 
 OPENER_PROMPT = """Une vidéo face caméra (langue « {lang} ») doit commencer par une OUVERTURE CHOC : le passage le plus
 fort, le plus choquant ou le plus saisissant d'une des vidéos jointes ci-dessous (phrase qui choque, chiffre terrible,

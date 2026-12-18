@@ -3,6 +3,7 @@ citation. Style « magazine » sobre : papier crème, bleu nuit, filet or. L'ara
 from __future__ import annotations
 
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -19,10 +20,37 @@ def has_rtl(s: str) -> bool:
     return bool(AR_RE.search(s or ""))
 
 
+_CMAP: dict = {}
+
+
+def _manque(path: str, text: str) -> int:
+    """Nombre de caractères du texte ABSENTS de la police (ils s'afficheraient en carrés « □ »)."""
+    if not text or not path:
+        return 0
+    try:
+        if path not in _CMAP:
+            from fontTools.ttLib import TTFont
+            _CMAP[path] = set(TTFont(path, lazy=True, fontNumber=0).getBestCmap())
+        cm = _CMAP[path]
+    except Exception:  # noqa: BLE001 — fontTools absent ou police illisible : on garde la police
+        return 0
+    return sum(1 for ch in set(text) if not ch.isspace() and ord(ch) >= 0x20 and not (0x200B <= ord(ch) <= 0x200F or 0x202A <= ord(ch) <= 0x202E or 0x2060 <= ord(ch) <= 0x206F) and ord(ch) not in cm)
+
+
 def _font(kind: str, size: int, bold: bool = True, text: str = "") -> ImageFont.FreeTypeFont:
     if has_rtl(text):
         kind = {"serif": "serif_ar", "sans": "sans_ar"}.get(kind, kind)
     p = C.font_file(kind, bold) or C.font_file("sans", True)
+    if text and _manque(p, text):
+        # texte MIXTE (arabe + latin : « صورة : aa.com.tr », « … », un nom de site) : les polices arabes n'ont pas les
+        # lettres latines → carrés. On prend la première police qui a TOUS les caractères (DejaVu : arabe + latin).
+        cands = [C.font_file("sans_ar" if kind.endswith("_ar") else "sans_ar", bold), C.font_file("sans", bold),
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"]
+        for q in cands:
+            if q and os.path.exists(q) and not _manque(q, text):
+                p = q
+                break
     try:
         return ImageFont.truetype(p, size, layout_engine=ImageFont.Layout.RAQM if RAQM else ImageFont.Layout.BASIC)
     except (OSError, TypeError):
@@ -76,7 +104,8 @@ def fit(d, text: str, kind: str, maxw: int, maxh: int, start: int, minimum: int,
     f = _font(kind, minimum, True, text)
     lines = wrap(d, text, f, maxw)[:max_lines]
     if lines:
-        lines[-1] = lines[-1].rstrip(" ,.;:") + "…"
+        el = "…" if not _manque(getattr(f, "path", ""), "…") else "..."   # polices arabes : pas de « … » → carré
+        lines[-1] = lines[-1].rstrip(" ,.;:") + el
     return f, lines, minimum
 
 

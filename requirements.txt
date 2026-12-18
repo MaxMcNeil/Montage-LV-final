@@ -8,3 +8,4 @@ gdown>=5.1,<6                      # Google Drive sans compte (lien public)
 arabic-reshaper>=3.0,<4
 python-bidi>=0.4,<1
 pillow-heif>=0.16,<2               # photos d'iPhone (.heic)
+fonttools>=4.40,<5              # police : détecter les caractères absents (texte arabe + latin)
