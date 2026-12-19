@@ -332,6 +332,8 @@ def _title_names(title: str, query: str) -> bool:
 def wiki_image(query: str, langs: list[str], dest: Path, role: str = "", personne: bool | None = None) -> dict | None:
     """PHOTO DE PRESSE la plus proche de ce que tu dis (jamais Wikipédia / Wikimedia : montage/photo_presse.py).
     Le nom est gardé pour ne rien casser chez les appelants."""
+    if zero_risque():
+        return None
     from .photo_presse import photo_presse
     return photo_presse(query, (langs or ["fr"])[0] or "fr", dest, personne=personne, role=role)
 
@@ -452,7 +454,35 @@ def press_search(p: dict, lang: str, work: Path, minutes: float = 9.0, quota_fil
     return res
 
 
+def zero_risque() -> bool:
+    """ZÉRO RISQUE (exigence absolue) : sans IA de vérification (quota épuisé, clé absente, panne) — ou si ZERO_RISQUE=oui —
+    AUCUNE image ni vidéo venue du web : le montage n'utilise que les cartes, chiffres, citations, graphiques, effets et
+    animations fabriqués à partir du texte. Jamais une photo ou un extrait qu'on n'a pas pu contrôler."""
+    if os.environ.get("ZERO_RISQUE", "").strip().lower() in ("oui", "1", "true", "yes"):
+        return True
+    from . import photo_presse as _pp
+    return _pp.VERIF is None or not getattr(_pp.VERIF, "ok", False)
+
+
+def _image_sure(path: str | None) -> str | None:
+    """Image d'article / vignette : gardée seulement si l'IA confirme qu'AUCUN visage n'y domine (on ignore qui c'est)."""
+    if not path:
+        return None
+    from . import photo_presse as _pp
+    ok = _pp._sans_visage(Path(path))
+    if ok is not True:
+        log.info("  image du web écartée (%s)", "visage non vérifié" if ok is False else "vérification impossible")
+        return None
+    return path
+
+
 def og_image(url: str, dest: Path) -> str | None:
+    if zero_risque():
+        return None
+    return _image_sure(_og_image(url, dest))
+
+
+def _og_image(url: str, dest: Path) -> str | None:
     r = _get(url, timeout=20)
     if not r:
         return None
@@ -473,6 +503,8 @@ def og_image(url: str, dest: Path) -> str | None:
 
 def thumbnail(c: dict, dest: Path) -> str | None:
     """Vignette de la vidéo source (YouTube : toujours accessible, même quand la vidéo est bloquée)."""
+    if zero_risque():
+        return None
     vid = c.get("video_id") or ""
     if c.get("platform") == "youtube" or "youtu" in (c.get("source_url") or ""):
         for q_ in ("maxresdefault", "sddefault", "hqdefault"):
@@ -480,7 +512,7 @@ def thumbnail(c: dict, dest: Path) -> str | None:
             if r and len(r.content) > 6000:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(r.content)
-                return str(dest)
+                return _image_sure(str(dest))
         return None
     return og_image(c.get("source_url", ""), dest)
 
@@ -723,6 +755,10 @@ def press_clip(res: dict, orient: str, work: Path, idx: int, lang: str, ai, maxd
 
 def clip_insert(cands: list, orient: str, work: Path, idx, lang: str, ai, maxd: float, used: set) -> dict | None:
     """Télécharge et prépare le premier extrait possible parmi les candidats (déclarations horodatées)."""
+    # ZÉRO RISQUE : sans IA de vérification, aucun extrait vidéo du web (seule la vidéo que TU as jointe/choisie, l'ouverture)
+    if zero_risque() and not str(idx).startswith("opener"):
+        log.info("  extrait vidéo %s écarté : IA de vérification indisponible (zéro risque → cartes)", idx)
+        return None
     for k, c in enumerate(cands):
         if (c.get("source_url"), round(c.get("start", 0))) in used:
             continue
