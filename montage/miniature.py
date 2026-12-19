@@ -7,7 +7,8 @@
 Le texte (2 à 4 mots) et le moment où tu es le plus expressif viennent de la MÊME réponse de l'IA que le titre et la
 description (plan éditorial) : zéro requête supplémentaire, tes quotas ne bougent pas.
 
-  - fr / it / en : TOI, image tirée de ta propre vidéo PENDANT UN SILENCE (bouche fermée), de face et regard dans la
+  - fr / it / en : TOI, image tirée de ta propre vidéo quand tu es POSÉ (bouche fermée et immobile MESURÉE image par image
+    par MediaPipe, scripts/pose.py — jamais la bouche ouverte), PENDANT UN SILENCE, de face et regard dans la
     caméra (yeux ouverts, net), de préférence juste après ton moment le plus fort, à droite,
     telle quelle (pas de contour, pas de retouche de forme) + à gauche l'image du sujet (passage choc de la vidéo
     jointe / commentée, sinon ta photo jointe, sinon une photo de la vidéo) assombrie + texte choc.
@@ -101,7 +102,50 @@ def _best_me(src: Path, times: list, work: Path, rank: int = 0):
     return ranked[min(rank, len(ranked) - 1)]
 
 
+def _poses(src: Path, work: Path) -> list:
+    """Moments où tu es POSÉ (bouche fermée et immobile, yeux ouverts, de face, regard caméra), MESURÉS image par
+    image dans toute la vidéo par scripts/pose.py (MediaPipe) — indépendant du minutage du script. [] si impossible."""
+    import json
+    import subprocess
+    from .ecoute import _python
+    cache = work / f"pose-{abs(hash(str(src))) % 10**8}.json"
+    if not cache.exists():
+        py = _python()
+        if not py:
+            log.info("miniature : MediaPipe indisponible → choix par silences (méthode de secours)")
+            return []
+        try:
+            r = subprocess.run([py, str(Path(__file__).resolve().parents[1] / "scripts" / "pose.py"), str(src), str(cache)],
+                               capture_output=True, text=True, timeout=900)
+            log.info("miniature : %s", (r.stdout.strip().splitlines() or ["pose : pas de sortie"])[-1])
+        except (subprocess.SubprocessError, OSError) as e:
+            log.warning("miniature : mesure de pose impossible (%s)", e)
+            return []
+    try:
+        return json.loads(cache.read_text(encoding="utf-8")).get("choix", [])
+    except (OSError, ValueError):
+        return []
+
+
 def _best_me_calc(src: Path, times: list, work: Path) -> list:
+    # 1) MESURÉ : tes vrais moments « posé bouche fermée » (meilleur d'abord). L'image reste cadrée par le détecteur
+    #    habituel ; s'il ne trouve pas le visage, le cadre mesuré par MediaPipe sert.
+    pos = _poses(src, work)
+    if pos:
+        res = []
+        for k, c in enumerate(pos[:8]):
+            f = _frame(src, float(c["t"]), work / f"pose_{k}.jpg")
+            if not f:
+                continue
+            sc, box = _face_score(f)
+            if box is None:
+                x, y, w, h = c["box"]
+                box = (int(x), int(y), int(w), int(w))
+            res.append((float(c["score"]) * 10 + max(0.0, sc), f, box))
+        if res:
+            res.sort(key=lambda r: -r[0])
+            return [(f, box) for _, f, box in res]
+    # 2) secours (sans MediaPipe) : silences de la transcription, image la plus de face / regard caméra
     res = []
     for k, t in enumerate(times[:30]):
         f = _frame(src, t, work / f"moi_{k}.jpg")
