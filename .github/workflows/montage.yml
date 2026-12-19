@@ -365,9 +365,10 @@ jobs:
       - name: Mesure de ta bouche (MediaPipe, environnement séparé) — jamais bloquant
         continue-on-error: true
         run: |
+          sudo apt-get install -y -qq --no-install-recommends libgl1 libegl1 libgles2 libglib2.0-0 >/dev/null 2>&1 || true   # MediaPipe a besoin de libEGL (absent des runners → 0 % de visages détectés)
           python3 -m venv "$RUNNER_TEMP/mpenv" \
-            && for i in 1 2 3; do timeout 300 "$RUNNER_TEMP/mpenv/bin/pip" install -q "mediapipe==0.10.32" && break; sleep 10; done \
-            && "$RUNNER_TEMP/mpenv/bin/python" -c "import mediapipe" \
+            && for i in 1 2 3; do timeout 300 "$RUNNER_TEMP/mpenv/bin/pip" install -q "mediapipe==1.1.1" && break; timeout 300 "$RUNNER_TEMP/mpenv/bin/pip" install -q mediapipe && break; sleep 10; done \
+            && "$RUNNER_TEMP/mpenv/bin/python" -c "import mediapipe; from mediapipe.tasks.python.core import mediapipe_c_bindings as b; b.load_raw_library()" \
             && echo "MP_PYTHON=$RUNNER_TEMP/mpenv/bin/python" >> "$GITHUB_ENV" \
             && echo "Mesure de la bouche : prête" \
             || echo "::notice::MediaPipe indisponible ce lancement : pendant les extraits, image fixe de toi (aucune boucle)"
