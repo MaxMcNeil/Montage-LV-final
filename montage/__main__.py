@@ -1826,7 +1826,8 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
                  f"{pause_stats['zoom']} changement(s) de plan (tu n'avais pas bougé), {pause_stats['fondu']} fondu(s) "
                  f"doux, {pause_stats['page']} masquée(s) par l'arrivée d'un média ou d'un extrait")
     if plan.get("fallback"):
-        L.append("- ⚠ IA indisponible : montage simplifié (pièces jointes réparties, sans photos ni presse). "
+        L.append("- ⚠ IA indisponible : montage ZÉRO RISQUE (tes pièces jointes + cartes de tes chiffres clés et phrases fortes, "
+                 "habillage, effets et transitions ; aucune photo ni extrait du web). "
                  "Vérifie les secrets GEMINI_API_KEYS / GROQ_API_KEYS.")
     try:
         for w in Path("input/warnings.txt").read_text(encoding="utf-8").splitlines():

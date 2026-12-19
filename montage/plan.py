@@ -339,6 +339,55 @@ def fallback(sents: list, att: list) -> dict:
     out = {"hook": "", "title": "", "description": "", "outro": "", "chapters": [], "visuals": [], "inserts": [],
            "press": [], "emphasis": {}, "fallback": True}
     _place_forgotten(out, sents, att)
+    try:
+        out["visuals"] += cartes_sans_ia(sents, {v["s0"] for v in out["visuals"]})
+    except Exception as e:  # noqa: BLE001 - bonus : jamais bloquant
+        log.warning("cartes sans IA abandonnées : %s", e)
+    return out
+
+
+# ------------------------------------------------------------------ SANS IA : cartes tirées de TES mots (zéro risque)
+# Quota épuisé / IA en panne : le montage reste vivant — chiffres clés et phrases fortes de ton texte en cartes animées
+# (aucune image, aucune source extérieure, rien d'inventé : seulement ce que tu dis, au moment où tu le dis).
+_NB = re.compile(r"(?<![\w,.])(\d{1,3}(?:[  .]\d{3})+|\d+(?:[,.]\d+)?)\s*(%|pour ?cent|€|euros?|dollars?|\$|milliards?|millions?|"
+                 r"mille|ans|années|jours|heures|morts|blessés|personnes|habitants|élèves|policiers|gendarmes|"
+                 r"interpellations|manifestants|victimes|soldats|fois|km|kilomètres|tonnes|siècles?)?(?:\s+(?:d['’]\s?)?(\w+))?", re.I)
+_FORT = re.compile(r"\b(non|jamais|personne|scandale|mensonge|faux|interdit|pourquoi|vérité|silence|honte|preuve|"
+                   r"secret|caché|trahi|volé|menti|choc|incroyable|pire|réalité)\b", re.I)
+
+
+def cartes_sans_ia(sents: list, pris: set, every_s: float = 35.0) -> list:
+    if not sents:
+        return []
+    duree = max(1.0, sents[-1]["t1"] - sents[0]["t0"])
+    maxi = max(2, int(duree / every_s))
+    cands = []
+    for s in sents:
+        txt = " ".join(str(s.get("text", "")).split())
+        if not txt or any(abs(s["i"] - p) <= 2 for p in pris):
+            continue
+        m = _NB.search(txt)
+        if m and (m.group(2) or len(m.group(1).replace(" ", "").replace(".", "")) >= 3) and not re.fullmatch(r"(19|20)\d\d", m.group(1) or ""):
+            val = " ".join(x for x in (m.group(1), m.group(2)) if x)
+            ctx = txt if len(txt) <= 90 else (txt[:87].rsplit(" ", 1)[0] + "…")
+            cands.append((3, s, {"kind": "figure", "text": val, "label": ctx}))
+            continue
+        n = len(txt.split())
+        if 5 <= n <= 16 and (_FORT.search(txt) or txt.endswith("?")):
+            cands.append((2 if txt.endswith("?") else 1, s, {"kind": "quote", "text": txt, "label": ""}))
+    cands.sort(key=lambda c: (-c[0], c[1]["t0"]))
+    choisis = []
+    for pr, s, v in cands:
+        if len(choisis) >= maxi:
+            break
+        if all(abs(s["t0"] - c["t0"]) >= every_s * 0.8 for _, c, _ in choisis):
+            choisis.append((pr, s, v))
+    out = []
+    for _, s, v in sorted(choisis, key=lambda c: c[1]["t0"]):
+        out.append({"kind": v["kind"], "s0": s["i"], "s1": s["i"], "trigger": "", "query": "", "wiki_lang": "",
+                    "label": v["label"], "sublabel": "", "text": v["text"], "attachment": "", "priority": 1, "auto": True,
+                    "source": "tes mots (montage sans IA : zéro image extérieure)"})
+    log.info("Montage sans IA : %d carte(s) tirée(s) de tes mots (chiffres clés, phrases fortes)", len(out))
     return out
 
 
