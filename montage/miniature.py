@@ -186,7 +186,7 @@ def _text(d: ImageDraw.ImageDraw, text: str, box, rtl_ok: bool, center: bool = F
 
 
 def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_times: list,
-         subject: Image.Image | None, logo: Image.Image | None, fmt: str = "h") -> str:
+         subject: Image.Image | None, logo: Image.Image | None, fmt: str = "h", pays_txt: str = "") -> str:
     """Fabrique la miniature 1280×720 : fmt « h » (première / vidéo) ou « direct » (direct vertical : autre image de toi,
     toi à gauche, bandeau EN DIRECT). Renvoie une phrase pour PLAN.md (⚠ si rien fait)."""
     live = fmt == "direct"
@@ -237,6 +237,15 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
         lg.thumbnail((104, 104), Image.LANCZOS)
         canvas.paste(lg, (x0 - 22 if left_me else 28, 24), lg)
         top = 24 + lg.height + 16
+    drap = []
+    if rtl:   # chaîne arabe : le drapeau du pays dont parle la vidéo, toujours (règle du 20/12/2026), en haut côté texte
+        from .drapeaux import coller, pays_de
+        drap = pays_de(text, pays_txt)
+        hd = coller(canvas, drap, W - 28, 24) if drap else 0
+        if hd:
+            top = max(top, 24 + hd + 18)
+        else:
+            log.warning("Miniature arabe : aucun pays reconnu, pas de drapeau")
     d = ImageDraw.Draw(canvas)
     if live and False:     # bandeau « EN DIRECT » / « مباشر » BANNI des miniatures (consigne du 15/12/2026)
         lab = "مباشر" if rtl else "EN DIRECT"
@@ -256,7 +265,7 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
     canvas.save(out_path, "JPEG", quality=92)
     if out_path.stat().st_size > 1_900_000:                    # YouTube refuse les miniatures de plus de 2 Mo
         canvas.save(out_path, "JPEG", quality=82)
-    who = "toi + " if me is not None else ""
+    who = ("toi + " if me is not None else "") + (f"drapeau {'+'.join(drap)} + " if drap else "")
     what = "image du sujet" if subject is not None else "fond uni"
     note = f"miniature {'du DIRECT ' if live else ''}1280×720 ({who}{what}) — texte « {text} »"
     if lang != "ar" and me is None:
