@@ -25,6 +25,10 @@ def keys(*names: str) -> list[str]:
     return out
 
 
+def mode_payant() -> bool:
+    return bool(os.environ.get("GEMINI_PAYANTE", "").strip()) and os.environ.get("IA_MODE", "").strip().lower() != "gratuit"
+
+
 def groq_keys() -> list[str]:
     ks = keys("GROQ_API_KEYS", "GROQ_API_KEY", "GROQ_API_KEYS_PLUS")
     ks += [k for k in keys("FALLBACK_LLM_KEYS") if k.startswith("gsk_") and k not in ks]
@@ -168,6 +172,10 @@ class _MiniGroq:
 
 
 class AI:
+    payant = False            # valeurs par défaut (objets créés sans __init__, ex. tests)
+    payante_morte = False
+    mini_libre: list = []
+
     def __init__(self):
         self.router = None
         self.mini = []
@@ -184,12 +192,23 @@ class AI:
                 log.info("IA : moteur Vid-o-presse-finder (rotation des clés et des modèles)")
         except Exception as e:  # noqa: BLE001
             log.info("IA : moteur Vid-o-presse-finder indisponible (%s) → client intégré", str(e)[:120])
+        libre = []
         g = keys("GEMINI_API_KEYS", "GEMINI_API_KEY", "GEMINI_API_KEYS_PLUS", "GEMINI_API_KEYS_PARTAGE")
         if g:
-            self.mini.append(_MiniGemini(g))
+            libre.append(_MiniGemini(g))
         gq = groq_keys()
         if gq:
-            self.mini.append(_MiniGroq(gq))
+            libre.append(_MiniGroq(gq))
+        # MODE CLÉ PAYANTE (secret GEMINI_PAYANTE) : seule cette clé Gemini sert ; les clients gratuits restent en
+        # réserve et ne prennent le relais que si Google refuse la clé payante (facturation coupée…).
+        self.payant = mode_payant()
+        self.payante_morte = False
+        self.mini_libre = []
+        if self.payant:
+            os.environ["GEMINI_PAYANT"] = "1"
+            self.mini, self.mini_libre = [_MiniGemini([os.environ["GEMINI_PAYANTE"].strip()])], libre
+        else:
+            self.mini = libre
 
     @property
     def ok(self) -> bool:
@@ -204,6 +223,11 @@ class AI:
     def _count(self, src: str) -> None:
         self.by_source[src] = self.by_source.get(src, 0) + 1
 
+    def _clients(self):
+        if self.payant and not self.payante_morte and self.router is not None and not getattr(self.router, "payant", True):
+            self.payante_morte = True       # le moteur principal a constaté le refus de la clé payante
+        return self.mini + (self.mini_libre if self.payante_morte else [])
+
     def _once(self, prompt, image, media_key, errs):
         if self.router:
             try:
@@ -214,7 +238,7 @@ class AI:
             except Exception as e:  # noqa: BLE001
                 errs.append(str(e)[:160])
                 log.warning("IA (moteur principal) : %s", str(e)[:160])
-        for c in self.mini:
+        for c in self._clients():
             if isinstance(c, _MiniGroq) and len(prompt) > 18_000:
                 continue   # offre gratuite Groq ≈ 8 000 jetons par requête : une requête aussi longue serait refusée (413)
             try:
@@ -224,6 +248,12 @@ class AI:
             except Exception as e:  # noqa: BLE001
                 errs.append(str(e)[:160])
                 log.warning("IA (%s) : %s", type(c).__name__, str(e)[:160])
+                if self.payant and not self.payante_morte and c is self.mini[0] and re.search(
+                        r"HTTP (401|403)|API.?key|API_KEY|billing", str(e), re.I):
+                    self.payante_morte = True
+                    log.warning("::warning::Clé Gemini PAYANTE refusée par Google → ce run repasse sur les API GRATUITES. "
+                                "Vérifie la facturation ou le secret GEMINI_PAYANTE.")
+                    return self._once(prompt, image, media_key, errs)
         return None
 
     def json(self, prompt: str, image: tuple | None = None, media_key: str = ""):

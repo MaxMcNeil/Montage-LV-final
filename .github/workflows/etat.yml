@@ -16,6 +16,10 @@ concurrency:
   group: etat
   cancel-in-progress: true
 
+env:
+  GEMINI_PAYANTE: ${{ secrets.GEMINI_PAYANTE }}   # clé Gemini payante : si présente, seule clé IA utilisée
+  IA_MODE: ${{ vars.IA_MODE }}                      # « gratuit » = ignorer la clé payante
+
 jobs:
   etat:
     runs-on: ubuntu-24.04
