@@ -217,15 +217,36 @@ def drop_phantoms(words: list, quiet: list) -> int:
     return len(drop)
 
 
+def _voisement(x: np.ndarray, n: int) -> np.ndarray:
+    """Par tranche de 20 ms : son VOISÉ (périodique, comme une voix : cordes vocales) ? Autocorrélation normalisée sur
+    40 ms, pic entre 75 et 400 Hz. Un clic de souris, une porte, une voiture qui passe (souffle large bande) ne le sont pas."""
+    out = np.zeros(n, dtype=bool)
+    W, L0, L1 = 320, SR // 400, SR // 75
+    pad = np.concatenate([x, np.zeros(W, np.float32)])
+    for c0 in range(0, n, 20000):
+        c1 = min(n, c0 + 20000)
+        idx = (np.arange(c0, c1) * HOP)[:, None] + np.arange(W)[None, :]
+        fr = pad[idx]
+        fr = fr - fr.mean(axis=1, keepdims=True)
+        fr *= np.hanning(W)[None, :].astype(np.float32)
+        F = np.fft.rfft(fr, 1024, axis=1)
+        ac = np.fft.irfft(F * np.conj(F), axis=1)[:, :L1 + 1]
+        r0 = ac[:, 0] + 1e-9
+        out[c0:c1] = (ac[:, L0:L1 + 1].max(axis=1) / r0) > 0.45
+    return out
+
+
 def voice_free_fn(src: Path, work: Path, words: list):
     """Fonction (a, b) → True si AUCUNE voix n'est audible entre a et b (secondes).
     Juge par rapport au niveau de TA voix (médiane du son pendant tes mots) : une respiration, un clic, un bruit de
     chaise ou le souffle du micro restent nettement plus bas ; un mot non reconnu par la transcription, lui, est au
     niveau de la voix pendant au moins un quart de seconde → la pause n'est alors PAS considérée comme vide."""
     cache = work / "level.npy"
-    db = None
+    cache_v = work / "voiced.npy"
+    db = vo = None
     try:
         db = np.load(cache)
+        vo = np.load(cache_v)
     except (OSError, ValueError):
         try:
             r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(src), "-vn", "-ac", "1",
@@ -235,6 +256,12 @@ def voice_free_fn(src: Path, work: Path, words: list):
             if n > 50:
                 db = 20 * np.log10(np.sqrt(np.mean(x[:n * HOP].reshape(n, HOP) ** 2, axis=1) + 1e-12) + 1e-9)
                 np.save(cache, db)
+                try:
+                    vo = _voisement(x, n)
+                    np.save(cache_v, vo)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("analyse du voisement impossible (%s) : bruits jugés comme avant", e)
+                    vo = None
         except (OSError, subprocess.SubprocessError):
             db = None
     if db is None or not words:
@@ -249,11 +276,31 @@ def voice_free_fn(src: Path, work: Path, words: list):
     thr = voice - 15.0
     log.info("Silences : niveau de ta voix %.0f dB → pause « vide » si rien au-dessus de %.0f dB plus de 0,25 s", voice, thr)
 
+    if vo is not None and len(vo) != len(db):
+        vo = None
+    if vo is not None:
+        log.info("Silences : bruits sans voix (clic, porte, voiture, moto qui passe) reconnus dans tes pauses → coupés comme du silence")
+
     def free(a: float, b: float) -> bool:
         i0, i1 = max(0, int(a * fps)), min(len(db), int(b * fps))
         if i1 - i0 < 3:
             return False
         loud = db[i0:i1] >= thr
+        if vo is not None:
+            # au niveau de ta voix MAIS sans voix : bruit (clic, porte, voiture…) → ne compte pas comme une voix
+            loud = loud & vo[i0:i1]
+            # son périodique long et régulier (moteur de moto, de scooter) : une voix monte et descend sans cesse
+            k = 0
+            while k < len(loud):
+                if loud[k]:
+                    j = k
+                    while j < len(loud) and loud[j]:
+                        j += 1
+                    if (j - k) * HOP / SR >= 1.2 and float(np.std(db[i0 + k:i0 + j])) < 3.0:
+                        loud[k:j] = False
+                    k = j
+                else:
+                    k += 1
         if loud.mean() > 0.10:
             return False
         run_ = best = 0
@@ -261,6 +308,7 @@ def voice_free_fn(src: Path, work: Path, words: list):
             run_ = run_ + 1 if v else 0
             best = max(best, run_)
         return best * HOP / SR < 0.25
+    free.bruits = vo is not None        # le montage peut couper les pauses bruitées (bruit reconnu comme non vocal)
     return free
 
 
