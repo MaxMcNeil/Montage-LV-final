@@ -172,6 +172,10 @@ class _MiniGroq:
 
 
 class AI:
+    payant = False            # valeurs par défaut (objets créés sans __init__, ex. tests)
+    payante_morte = False
+    mini_libre: list = []
+
     def __init__(self):
         self.router = None
         self.mini = []
