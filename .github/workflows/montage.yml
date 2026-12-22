@@ -117,6 +117,7 @@ concurrency:
 env:
   GEMINI_PAYANTE: ${{ secrets.GEMINI_PAYANTE }}   # clé Gemini payante : si présente, seule clé IA utilisée
   IA_MODE: ${{ vars.IA_MODE }}                      # « gratuit » = ignorer la clé payante
+  MONTAGE_RECHERCHE_AUTORISEE: ${{ vars.MONTAGE_RECHERCHE_AUTORISEE }}   # vide = complète si clé payante · oui = complète · non = légère
 
 jobs:
   # Tri en quelques secondes : une release de pièces jointes (sans fichier « moi… ») ne lance PAS tout l'outillage,

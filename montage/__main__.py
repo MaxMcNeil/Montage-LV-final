@@ -95,7 +95,20 @@ def options(path: str | None) -> dict:
     # 🔒 RECHERCHE LÉGÈRE (une seule clé Gemini) : presse / vidéos / Telegram / Reddit oui, mais économe — au plus
     # 4 affirmations, aucune vidéo regardée ni article lu par Gemini, plafond de demandes à l'IA par recherche.
     # Le lot Finder n'est plus repris. Recherche complète (ancienne) : variable de dépôt MONTAGE_RECHERCHE_AUTORISEE = oui.
-    if (os.environ.get("MONTAGE_RECHERCHE_AUTORISEE") or "").strip().lower() != "oui":
+    # Clé Gemini PAYANTE active → recherche COMPLÈTE automatiquement (plus de sujets, vidéos regardées et articles lus).
+    # Forcer : variable de dépôt MONTAGE_RECHERCHE_AUTORISEE = oui (complète) ou non (légère, même avec la clé payante).
+    from .ai import mode_payant
+    autorise = (os.environ.get("MONTAGE_RECHERCHE_AUTORISEE") or "").strip().lower()
+    complete = autorise == "oui" or (autorise != "non" and mode_payant())
+    if complete and autorise != "oui":
+        o["finder"] = "non"         # jamais le dernier lot Finder d'une AUTRE vidéo par défaut : seulement la recherche de celle-ci
+    if complete and o.get("recherche_presse") == "non":
+        o["_sans_recherche"] = True
+    if complete and o.get("recherche_presse") != "non":
+        o["_recherche_complete"] = True
+        log.info("Recherche COMPLÈTE%s : toutes les affirmations, vidéos regardées et articles lus par Gemini",
+                 " (clé Gemini payante)" if autorise != "oui" else "")
+    if not complete:
         o["finder"] = "non"
         if o.get("recherche_presse") != "non":
             o["_recherche_legere"] = True
@@ -1911,6 +1924,9 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
     if opts.get("_sans_recherche"):
         L.append("- 🔒 Recherche automatique désactivée : TES articles, vidéos et photos sont montés, plus des photos libres "
                  "Wikimedia des personnes / lieux cités (après les tiennes, sans Gemini).")
+    elif opts.get("_recherche_complete"):
+        L.append("- 🔎 Recherche COMPLÈTE (clé Gemini payante) : toutes les affirmations vérifiables, vidéos regardées et "
+                 "articles lus par Gemini pour trouver le bon passage — tes fichiers passent toujours en premier.")
     elif opts.get("_recherche_legere"):
         L.append(f"- 🔎 Recherche légère (économe pour ta clé Gemini) : au plus {C.LIGHT_CLAIMS} affirmations, "
                  f"{C.LIGHT_BUDGET} demandes IA max chacune, aucune vidéo regardée ni article lu par Gemini (sous-titres et "
