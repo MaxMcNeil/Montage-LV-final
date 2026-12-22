@@ -46,6 +46,9 @@ def keep_ranges(words: list, sil: list, duration: float, mode: str, skip_start: 
             if cover < 0.8 * (g1 - g0) and long_gap and gap >= long_gap and voice_free and voice_free(g0, g1):
                 cuts.append((g0, g1))   # pause longue avec seulement respiration / bruit de fond (aucune voix) : coupée
                 continue
+            if cover < 0.8 * (g1 - g0) and voice_free and getattr(voice_free, "bruits", False) and voice_free(g0, g1):
+                cuts.append((g0, g1))   # pause avec un BRUIT sans voix (clic, porte, voiture, moto) : coupée comme un silence
+                continue
             if cover < 0.8 * (g1 - g0):
                 # pause de plus de 2 s avec un petit bruit (respiration, chaise…) : on ne touche JAMAIS au bruit (ce
                 # pourrait être un mot non reconnu), mais on retire les parties vraiment silencieuses avant et après.
