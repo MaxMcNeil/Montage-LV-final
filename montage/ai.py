@@ -251,6 +251,12 @@ class AI:
                 if self.payant and not self.payante_morte and c is self.mini[0] and re.search(
                         r"HTTP (401|403)|API.?key|API_KEY|billing", str(e), re.I):
                     self.payante_morte = True
+                    try:
+                        if os.environ.get("GITHUB_STEP_SUMMARY"):
+                            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as _f:
+                                _f.write("\n### ⚠️ Clé Gemini PAYANTE refusée par Google : ce lancement a tourné sur les API GRATUITES. Vérifie la facturation (console Google Cloud) ou le secret GEMINI_PAYANTE.\n")
+                    except OSError:
+                        pass
                     log.warning("::warning::Clé Gemini PAYANTE refusée par Google → ce run repasse sur les API GRATUITES. "
                                 "Vérifie la facturation ou le secret GEMINI_PAYANTE.")
                     return self._once(prompt, image, media_key, errs)
