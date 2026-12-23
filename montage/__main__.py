@@ -152,6 +152,7 @@ def _podcast(plan: dict, sents: list) -> None:
             ch.append({"s": 0 if not ch else k, "title": str(c["titre"]).strip()[:48]})
     if len(ch) >= 3:
         plan["chapters"] = ch
+    plan["_podcast"] = True      # → PLAN.md « **Podcast** : oui » → publication FR dans la playlist podcast (liveYOUTUBE-AUTO)
     log.info("🎙️ Podcast : titre « %s », %d chapitres repris de l'épisode", plan.get("title", "")[:60], len(ch))
 
 
@@ -1999,6 +2000,8 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
         if plan.get("tags"):
             L.append(f"**Mots-clés YouTube** : {', '.join(plan['tags'])}\n")
         L.append(f"**Langue** : {lang}\n")
+        if plan.get("_podcast"):
+            L.append("**Podcast** : oui\n")
     if plan.get("_miniature_note"):
         L.append(f"**Miniature** : {plan['_miniature_note']}"
                  + ("" if plan["_miniature_note"].startswith("⚠") else " → fichier « …-MINIATURE.jpg » à côté de la vidéo")
