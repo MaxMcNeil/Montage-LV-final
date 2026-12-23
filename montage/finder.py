@@ -151,6 +151,73 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
+_VIDES = set("""le la les un une des du de et ou en au aux pour par sur dans avec sans que qui quoi est sont pas plus
+mais comme cette ces son ses leur leurs nous vous ils elles tout tous avait avoir etre fait faire dit the and for with that this
+from have will been were they what which في من على إلى الى عن مع هذا هذه ذلك التي الذي الذين كان كانت هو هي ما لا لم لن قد ثم أو او
+أن ان إن كل بين بعد قبل حتى عند منذ هل يا اللي ده دي كده""".split())
+
+
+def _mots(t: str) -> set:
+    """Mots porteurs de sens (toutes langues, arabe compris) : minuscules, sans accents ni voyelles arabes, ≥ 4 lettres."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(t or "").lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = re.sub(r"[\u064B-\u0652\u0640]", "", t)          # harakat et tatweel
+    t = re.sub(r"[أإآ]", "ا", t).replace("ة", "ه").replace("ى", "ي")
+    out = set()
+    for w in re.findall(r"\w+", t):
+        if len(w) >= 4 and not w.isdigit() and w not in _VIDES:
+            out.add(re.sub(r"^(ال|وال|بال|لل)(?=\w{3})", "", w))   # article arabe « ال »
+    return out
+
+
+def choisir_lot(vpf: Path, sents: list, jours: float = 7.0):
+    """🔎 Finder AUTOMATIQUE (23/12/2026) : le lot Vid-o-presse-finder lancé (à la main ou par OSINT) sur LE SUJET de
+    cette vidéo, sans avoir à le nommer ni à dire « écoutez ça ». Parmi les lots des 7 derniers jours, celui dont la cible et
+    les déclarations partagent le plus de mots porteurs de sens avec ce que tu dis. Aucun lot assez proche → None (jamais
+    le lot d'un AUTRE sujet). Renvoie le nom du lot."""
+    import datetime as _dt
+    res = vpf / "results"
+    if not res.is_dir() or not sents:
+        return None
+    dit = _mots(" ".join(s.get("text", "") for s in sents))
+    if len(dit) < 30:
+        return None
+    maint = _dt.datetime.now()
+    meilleur, score_max = None, 0.0
+    for d in res.iterdir():
+        m = LOT_RE.match(d.name)
+        if not (d.is_dir() and m):
+            continue
+        quand = _dt.datetime(*map(int, m.groups()))
+        if (maint - quand).total_seconds() > jours * 86400:
+            continue
+        try:
+            j = json.loads((d / "montage.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        cibles = " ".join(str(c.get("target") or "") for c in j.get("clips", [])[:3])
+        texte = cibles * 3 + " " + " ".join(str(c.get("quote") or "") + " " + str(c.get("title") or "") for c in j.get("clips", []))
+        lot_m = _mots(texte)
+        if len(lot_m) < 8:
+            continue
+        commun = lot_m & dit
+        # la CIBLE de la recherche doit être dans ce que tu dis : au moins 2 de ses mots (tous si elle n'en a qu'un ou deux),
+        # sinon « Arabie saoudite » seule ferait passer n'importe quel lot saoudien sur une autre vidéo saoudienne
+        cm = _mots(" ".join(dict.fromkeys(str(c.get("target") or "") for c in j.get("clips", []))))
+        cible_ok = len(cm & dit) >= min(2, len(cm)) if cm else False
+        score = len(commun) / max(12, min(len(lot_m), 200))
+        log.info("Finder auto : lot %s — %d mot(s) en commun, cible %s, score %.2f", d.name, len(commun),
+                 "retrouvée" if cible_ok else "absente", score)
+        if cible_ok and len(commun) >= 8 and score >= 0.12 and score > score_max:
+            meilleur, score_max = d.name, score
+    if meilleur:
+        log.info("Finder auto : lot « %s » retenu (même sujet que ta vidéo)", meilleur)
+    else:
+        log.info("Finder auto : aucun lot Vid-o-presse-finder récent sur ce sujet")
+    return meilleur
+
+
 def _by_subject(lots: list, which: str):
     """Réglage « finder: suisse microsoft » : dernier lot OSINT dont le sujet contient tous ces mots."""
     words = [w for w in _norm(which).split() if len(w) > 2]

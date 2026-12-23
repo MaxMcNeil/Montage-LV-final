@@ -100,8 +100,9 @@ def options(path: str | None) -> dict:
     from .ai import mode_payant
     autorise = (os.environ.get("MONTAGE_RECHERCHE_AUTORISEE") or "").strip().lower()
     complete = autorise == "oui" or (autorise != "non" and mode_payant())
-    if complete and autorise != "oui":
-        o["finder"] = "non"         # jamais le dernier lot Finder d'une AUTRE vidéo par défaut : seulement la recherche de celle-ci
+    if complete and autorise != "oui" and o.get("finder") in ("dernier", "", None):
+        # jamais le dernier lot Finder d'une AUTRE vidéo : seulement un lot sur LE MÊME SUJET (choisi par ce que tu dis)
+        o["finder"] = "auto"
     if complete and o.get("recherche_presse") == "non":
         o["_sans_recherche"] = True
     if complete and o.get("recherche_presse") != "non":
@@ -443,7 +444,11 @@ def main(argv=None) -> int:
     pool_clips: list = []       # déclarations vidéo trouvées (lot Finder + recherches) : repli des « écoutez ça »
     if opts.get("finder", "dernier") != "non" and sents:
         try:
-            lot = load_lot(Path(os.environ.get("VPF_DIR", "vpf")), opts.get("finder", "dernier"))
+            quel = opts.get("finder", "dernier")
+            if quel == "auto":       # lot du MÊME SUJET (lancé à la main ou par OSINT), retrouvé par ce que tu dis
+                from .finder import choisir_lot
+                quel = choisir_lot(Path(os.environ.get("VPF_DIR", "vpf")), sents)
+            lot = load_lot(Path(os.environ.get("VPF_DIR", "vpf")), quel) if quel else None
         except Exception as e:  # noqa: BLE001
             log.warning("lecture des résultats Vid-o-presse-finder impossible : %s", e)
             lot = None
