@@ -146,7 +146,7 @@ video() { # nom url-ou-recherche durée_max
        printf '%s | %s | %s\n' "$1" "$2" "$d" >> a-telecharger.txt; fi
 }
 
-while IFS='|' read -r sujet type nom cible duree; do
+while IFS='|' read -r -u 3 sujet type nom cible duree; do
   sujet=$(echo "$sujet" | xargs); [[ -z "$sujet" || "$sujet" == \#* ]] && continue
   type=$(echo "$type" | xargs); nom=$(echo "$nom" | xargs); cible=$(echo "$cible" | xargs); duree=$(echo "${duree:-}" | xargs)
   garde "$sujet" || continue
@@ -158,7 +158,7 @@ while IFS='|' read -r sujet type nom cible duree; do
     *) rate "type inconnu « $type » pour $nom" ;;
   esac
   echo "::endgroup::"
-done < "$LISTE"
+done 3< "$LISTE"
 
 # ---------- dépôt sur Google Drive ----------
 mkdir -p ~/.config/rclone && printf '%s\n' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf

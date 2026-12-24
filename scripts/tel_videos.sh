@@ -32,7 +32,7 @@ passe() { # $1 = numéro de la demande GitHub (ou « main ») ; $2 = dossier Dri
   else
     echo "📥 $(grep -c '[^[:space:]]' liste.txt) vidéo(s) à récupérer → « $dossier »"
     : > reste.txt
-    while IFS='|' read -r nom cible duree; do
+    while IFS='|' read -r -u 3 nom cible duree; do
       nom=$(echo "$nom" | xargs); cible=$(echo "$cible" | xargs); duree=$(echo "${duree:-900}" | xargs)
       [[ -z "$nom" || "$nom" == \#* ]] && continue
       [[ "$cible" == http* ]] || cible="ytsearch10:$cible"
@@ -45,7 +45,7 @@ passe() { # $1 = numéro de la demande GitHub (ou « main ») ; $2 = dossier Dri
       else
         echo "  ⚠ échec"; KO=$((KO+1)); printf '%s | %s | %s\n' "$nom" "${cible#ytsearch10:}" "$duree" >> reste.txt
       fi
-    done < liste.txt
+    done 3< liste.txt
     rclone copyto reste.txt "$SM/a-telecharger.txt" -q || true
     echo "Terminé : $OK déposée(s), $KO en échec."
   fi
