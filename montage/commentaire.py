@@ -92,6 +92,34 @@ def attribuer(occ: list, words: list, passages: list) -> list:
     return out
 
 
+def enchainer(parts: list, work) -> dict | None:
+    """Plusieurs ouvertures choc → UN seul extrait d'ouverture (vidéo + son + sous-titres recalés), joué au début comme
+    avant. Les morceaux sortent tous de prepare_insert (même format, même cadence) : collage sans réencodage de l'image."""
+    import subprocess
+    work = Path(work)
+    lv, la = work / "insert_opener_liste_v.txt", work / "insert_opener_liste_a.txt"
+    lv.write_text("".join(f"file '{Path(p['video']).resolve()}'\n" for p in parts))
+    la.write_text("".join(f"file '{Path(p['audio']).resolve()}'\n" for p in parts))
+    vout, aout = work / "insert_opener.mp4", work / "insert_opener.wav"
+    try:
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lv), "-c", "copy", str(vout)],
+                       check=True, timeout=600)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(la), "-c", "copy", str(aout)],
+                       check=True, timeout=600)
+    except Exception as e:  # noqa: BLE001
+        log.warning("ouvertures choc : collage impossible (%s) → seule la plus forte est jouée", e)
+        return parts[0]
+    subs, t = [], 0.0
+    for p in parts:
+        subs += [dict(x, t0=x["t0"] + t, t1=x["t1"] + t) for x in p.get("subs") or []]
+        t += p["duration"]
+    out = dict(parts[0])
+    out.update(video=str(vout), audio=str(aout), duration=round(t, 3), frames=sum(int(p["frames"]) for p in parts), subs=subs,
+               source=" + ".join(p.get("source", "") for p in parts), ouvertures=len(parts))
+    log.info("Ouvertures choc : %d extraits enchaînés au début (%.1f s)", len(parts), t)
+    return out
+
+
 def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_for=None):
     """(ouverture, extraits « écoutez ça », informations pour PLAN.md)."""
     from .assets import prepare_insert
@@ -124,9 +152,14 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
             asset["attachment"], asset["clip"] = x["id"], (a, b)
             asset["_com"] = True
         return asset
-    ouv = data.get("ouverture") or {}
-    opener = clip(ouv["start"], ouv["end"], "insert_opener", "OUVERTURE CHOC (commentaire)") \
-        if ouv.get("end", 0) > ouv.get("start", 0) else None
+    # 1 à 3 ouvertures choc (du plus fort au moins fort, choisies par le prompteur selon le contenu), enchaînées au
+    # tout début, dans cet ordre ; ancienne liste (une seule « ouverture ») acceptée
+    ouvs = [o for o in (data.get("ouvertures") or [data.get("ouverture") or {}]) if o.get("end", 0) > o.get("start", 0)][:3]
+    parts = [c for c in (clip(o["start"], o["end"], f"insert_opener{k}", f"OUVERTURE CHOC {k + 1} (commentaire)")
+                         for k, o in enumerate(ouvs)) if c]
+    opener = enchainer(parts, work) if len(parts) > 1 else (parts[0] if parts else None)
+    if opener:
+        info["ouvertures"] = len(parts)
     # « écoutez ça » : toutes les occurrences, y compris sans vrai silence (le script te fait marquer une pause)
     occ = find_occurrences(words)
     sil = merge(tr.get("silences") or [], quiet)
@@ -151,8 +184,8 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
         item.update(inserted=True, n=p.get("n"), titre=p.get("titre"), at=t)
     joues = {i["passage"].get("n") for i in inserts}
     info["oublies"] = [p for p in data["passages"] if p.get("n") not in joues]
-    log.info("Commentaire : %d « écoutez ça » entendu(s), %d passage(s) placé(s) sur %d, ouverture %s",
-             len(occ), len(inserts), len(data["passages"]), "oui" if opener else "non")
+    log.info("Commentaire : %d « écoutez ça » entendu(s), %d passage(s) placé(s) sur %d, ouverture(s) choc : %s",
+             len(occ), len(inserts), len(data["passages"]), info.get("ouvertures", 0) if opener else "non")
     return opener, inserts, info
 
 
