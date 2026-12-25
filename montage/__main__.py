@@ -92,6 +92,9 @@ def options(path: str | None) -> dict:
     if o["mode"] == "commentaire":
         o.update(ouverture_choc="non", mots_cles="non", habillage="non", rythme="non", recherche_presse="non",
                  finder="non")
+        # 📻 VOIX RADIO toujours dans les commentaires (toutes langues) : chaîne « studio chaude » (coupe-bas, corps, clarté,
+        # dé-esseur, double compression, -16 LUFS) ; résultat contrôlé, au moindre doute ta voix normale (PLAN.md le dit)
+        o["voix_studio"] = "oui"
     # 🔒 RECHERCHE LÉGÈRE (une seule clé Gemini) : presse / vidéos / Telegram / Reddit oui, mais économe — au plus
     # 4 affirmations, aucune vidéo regardée ni article lu par Gemini, plafond de demandes à l'IA par recherche.
     # Le lot Finder n'est plus repris. Recherche complète (ancienne) : variable de dépôt MONTAGE_RECHERCHE_AUTORISEE = oui.
