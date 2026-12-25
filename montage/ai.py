@@ -184,6 +184,11 @@ class AI:
         self.recovered = 0              # incidents rattrapés par une autre source (sans effet sur le montage)
         self.waited = 0
         self.by_source: dict[str, int] = {}   # qui a répondu : Gemini / relais (Groq, Cerebras, OpenRouter) / aucun
+        try:   # compteur de coût branché même si le moteur principal échoue (le client intégré passe aussi par requests)
+            from quote_finder import cout_ia as _cout
+            _cout.installer()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             from quote_finder.llm import LLMRouter  # moteur de Vid-o-presse-finder (cloné par le workflow)
             r = LLMRouter.from_env()
