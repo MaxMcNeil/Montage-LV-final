@@ -48,9 +48,33 @@ def _noise_profile(work: Path) -> tuple[float | None, float | None]:
     return max(fond, voix - 50), voix
 
 
-def chain(noise: float | None, voice: float | None) -> tuple[str, str]:
+def profil(src) -> tuple[bool, bool, bool]:
+    """ENREGISTREMENT DIFFICILE détecté tout seul (25/12/2026, toutes langues) → (vent, micro collé, saturé).
+    Vent / grondement (dehors, clim) : beaucoup d'énergie sous 150 Hz. Micro collé à la bouche : crêtes au plafond.
+    Saturé : crêtes à 0 dB (écrêtage à réparer). En cas de doute : (False, False, False) = traitement habituel."""
+    def vd(af: str = "") -> tuple[float, float]:
+        r = run(["ffmpeg", "-loglevel", "info", "-nostdin", "-i", src, "-vn", "-af", (af + "," if af else "") + "volumedetect",
+                 "-f", "null", "-"], timeout=1800, quiet=True)
+        t = r.stderr or ""
+        mean = re.findall(r"mean_volume:\s*(-?[\d.]+)", t)
+        mx = re.findall(r"max_volume:\s*(-?[\d.]+)", t)
+        return (float(mean[-1]) if mean else float("nan")), (float(mx[-1]) if mx else float("nan"))
+    try:
+        m, mx = vd()
+        g, _ = vd("lowpass=f=150,lowpass=f=150,lowpass=f=150")
+        vent = g == g and m == m and g >= m - 5
+        colle = mx == mx and mx >= -1.0
+        sature = mx == mx and mx >= -0.1
+        return vent, colle, sature
+    except Exception:  # noqa: BLE001
+        return False, False, False
+
+
+def chain(noise: float | None, voice: float | None, vent: bool = False, colle: bool = False,
+          sature: bool = False) -> tuple[str, str]:
     """(filtres ffmpeg AVANT le réglage du volume, description du débruitage)."""
-    parts = ["highpass=f=80:p=2", "highpass=f=80:p=2"]
+    hp = 105 if vent else 95 if colle else 80
+    parts = (["adeclip"] if sature else []) + [f"highpass=f={hp}:p=2", f"highpass=f={hp}:p=2"]
     gap = (voice - noise) if (noise is not None and voice is not None) else None
     if gap is None:
         dn = "débruitage léger (bruit non mesuré)"
@@ -65,9 +89,10 @@ def chain(noise: float | None, voice: float | None) -> tuple[str, str]:
         # entre les phrases : le souffle restant est abaissé en douceur (au plus -9 dB, jamais coupé net)
         thr = 10 ** ((noise + 0.35 * gap) / 20)
         parts.append(f"agate=threshold={thr:.6f}:ratio=2:range=0.35:attack=8:release=300:knee=4")
-    parts += ["equalizer=f=130:t=q:w=0.8:g=6",
-              "equalizer=f=220:t=q:w=1:g=2",
-              "equalizer=f=380:t=q:w=1.2:g=-3",
+    # micro collé / vent : PAS de graves ajoutés (l'effet de proximité et le vent en donnent déjà trop : voix « boum »)
+    parts += [f"equalizer=f=130:t=q:w=0.8:g={1 if (vent or colle) else 6}",
+              f"equalizer=f=220:t=q:w=1:g={0 if (vent or colle) else 2}",
+              f"equalizer=f=380:t=q:w=1.2:g={-4 if colle else -3}",
               "equalizer=f=3200:t=q:w=1.3:g=1.5",
               "deesser=i=0.45:m=0.5:f=0.5",
               "acompressor=threshold=-26dB:ratio=4.5:attack=10:release=160:makeup=2.6:knee=4",
@@ -115,7 +140,12 @@ def apply(src: Path, normal: Path, work: Path) -> tuple[Path, str]:
     out = work / "main_studio.wav"
     try:
         noise, voice = _noise_profile(work)
-        af, dn = chain(noise, voice)
+        vent, colle, sature = profil(src)
+        af, dn = chain(noise, voice, vent, colle, sature)
+        if vent or colle:
+            dn += " ; " + " ; ".join(x for x in ("vent / grondement : coupe-bas raide" if vent else "",
+                                                  "micro très proche : graves de proximité retirés" if colle else "",
+                                                  "crêtes saturées réparées" if sature else "") if x)
         af = af + "," + _loudnorm_args(src, af) + ",alimiter=limit=0.89:level=disabled"
         run(["ffmpeg", "-y", "-i", src, "-vn", "-af", af, "-ac", "2", "-ar", SAMPLE_RATE, "-c:a", "pcm_s16le", out],
             timeout=3600)
