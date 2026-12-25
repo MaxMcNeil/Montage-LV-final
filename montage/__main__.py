@@ -1196,6 +1196,7 @@ def claim_searches(plan, lot_info, inserts, orient, work, lang, ai, maxd, max_in
     except Exception as e:  # noqa: BLE001
         log.warning("état des quotas des recherches non fusionné : %s", e)
     used = set()
+    _vus_cartes = set()        # une même carte (lien / titre) n'apparaît qu'une fois dans tout le montage
     for k, it in enumerate(todo):
         p, res = it["p"], results.get(id(it))
         if res is None:
@@ -1210,6 +1211,25 @@ def claim_searches(plan, lot_info, inserts, orient, work, lang, ai, maxd, max_in
         info["contre"] += [dict(x, claim=p) for x in posts if x.get("position") == "contre"]
         arts = [a for a in arts if (a.get("position") or "") != "contre" and a.get("titre")]
         posts = [x for x in posts if x.get("position") != "contre"]
+        # 🧹 26/12/2026 : rien à l'écran qui ne soit ni dans la langue de la vidéo, ni sur le sujet, ni déjà montré
+        from .filtre_presse import ok as _ok, mots_cles as _mc, cle_carte as _cle
+        _cles = _mc(p.get("target", ""), p.get("claim", ""), p.get("text", ""), p.get("query", ""))
+        def _garde(lst, quoi):
+            out_ = []
+            for x_ in lst:
+                k_ = _cle(x_)
+                if k_ and k_ in _vus_cartes:
+                    continue
+                g_, why_ = _ok(" ".join(str(x_.get(f) or "") for f in ("titre", "texte")), lang, _cles)
+                if not g_:
+                    log.info("  %s écarté (%s) : %s", quoi, why_, str(x_.get("titre") or "")[:80])
+                    continue
+                out_.append(x_)
+            return out_
+        arts, posts = _garde(arts, "article"), _garde(posts, "message")
+        if res.get("clips"):   # extraits vidéo : sur le sujet (titre / phrase citée), la langue peut différer (sous-titrés)
+            res["clips"] = [c_ for c_ in res["clips"] if _ok(" ".join(str(c_.get(f) or "") for f in ("title", "quote", "text")), "", _cles)[0]
+                            or not _cles]
         info.setdefault("messages", []).extend(dict(x, claim=p) for x in posts if x.get("social") == "telegram")
         soc_clips = social_clips(posts)
         it["found"] = (len(res.get("clips") or []), len(arts), len(posts))
@@ -1241,6 +1261,7 @@ def claim_searches(plan, lot_info, inserts, orient, work, lang, ai, maxd, max_in
                   if x not in taken_s]
         cards_ = (arts + posts)[:min(4, len(s_free))]
         info.setdefault("spare", []).extend((arts + posts)[len(cards_):])
+        _vus_cartes.update(_cle(x_) for x_ in arts + posts)
         names = []
         for j_, card in enumerate(cards_):
             s0 = s_free[j_]
