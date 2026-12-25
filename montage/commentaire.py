@@ -92,6 +92,37 @@ def attribuer(occ: list, words: list, passages: list) -> list:
     return out
 
 
+def bornes_parole(path, a: float, b: float) -> tuple:
+    """EXTRAIT rogné au début et à la fin de la PAROLE (25/12/2026, toutes langues) : plus de « trou » entre la fin de
+    l'extrait et ta voix qui reprend. 0,15 s gardé avant le premier son de parole, 0,30 s après le dernier. Mesure par
+    tranches de 50 ms sur la bande de la voix (vent, musique grave ignorés). Rien ne change si moins de 0,4 s à gagner,
+    si plus de la moitié devait sauter, ou au moindre souci."""
+    import subprocess
+    import numpy as np
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{a:.3f}", "-to", f"{b:.3f}",
+                            "-i", str(path), "-vn", "-af", "highpass=f=200,highpass=f=200,lowpass=f=4500", "-ac", "1",
+                            "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=120)
+        z = np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        H = 800
+        n = len(z) // H
+        if n < 10:
+            return a, b
+        db = 20 * np.log10(np.sqrt(np.mean(z[:n * H].reshape(n, H) ** 2, axis=1)) + 1e-9)
+        th = max(float(np.percentile(db, 70)) - 22, float(np.percentile(db, 5)) + 6)
+        loud = np.where(db >= th)[0]
+        if not len(loud):
+            return a, b
+        a2 = max(a, a + loud[0] * 0.05 - 0.15)
+        b2 = min(b, a + (loud[-1] + 1) * 0.05 + 0.30)
+        if (a2 - a) + (b - b2) >= 0.4 and (b2 - a2) >= (b - a) * 0.5:
+            log.info("Commentaire : extrait %.1f→%.1f s rogné à %.1f→%.1f s (silences de début / fin retirés)", a, b, a2, b2)
+            return a2, b2
+    except Exception as e:  # noqa: BLE001
+        log.info("Commentaire : extrait non rogné (%s)", str(e)[:80])
+    return a, b
+
+
 def enchainer(parts: list, work) -> dict | None:
     """Plusieurs ouvertures choc → UN seul extrait d'ouverture (vidéo + son + sous-titres recalés), joué au début comme
     avant. Les morceaux sortent tous de prepare_insert (même format, même cadence) : collage sans réencodage de l'image."""
@@ -144,6 +175,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
 
     def clip(a, b, nom, src_txt):
         a, b = max(0.0, float(a)), min(float(x.get("duration") or b), float(b))
+        a, b = bornes_parole(Path(x["path"]), a, b)
         asset = prepare_insert(Path(x["path"]), a, b, fmt, work, nom, lang, ai, x.get("sentences") or None,
                                x.get("lang"))
         if asset:
