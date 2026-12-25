@@ -249,8 +249,21 @@ class AI:
                 errs.append(str(e)[:160])
                 log.warning("IA (%s) : %s", type(c).__name__, str(e)[:160])
                 if self.payant and not self.payante_morte and c is self.mini[0] and re.search(
-                        r"HTTP (401|403)|API.?key|API_KEY|billing", str(e), re.I):
+                        r"HTTP (401|402|403)|API.?key|API_KEY|billing|credits? (are )?depleted|prepayment", str(e), re.I):
                     self.payante_morte = True
+                    # 🛑 règle : jamais de montage de repli (gratuit / sans IA) publié → arrêt net, rien n'est publié.
+                    # Repli gratuit volontaire : variable MONTAGE_REPLI_GRATUIT = oui.
+                    if os.environ.get("MONTAGE_REPLI_GRATUIT", "").lower() != "oui":
+                        msg = ("IA payante indisponible (crédits Gemini épuisés ou clé refusée) : montage ARRÊTÉ, rien n'est publié. "
+                               "Recharge https://aistudio.google.com/projects puis relance le même montage.")
+                        try:
+                            if os.environ.get("GITHUB_STEP_SUMMARY"):
+                                with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as _f:
+                                    _f.write(f"\n### 🛑 {msg}\n")
+                        except OSError:
+                            pass
+                        log.error("::error::%s", msg)
+                        raise SystemExit(1)
                     try:
                         if os.environ.get("GITHUB_STEP_SUMMARY"):
                             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as _f:
