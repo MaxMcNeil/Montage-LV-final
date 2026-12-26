@@ -254,7 +254,9 @@ class AI:
                 errs.append(str(e)[:160])
                 log.warning("IA (%s) : %s", type(c).__name__, str(e)[:160])
                 if self.payant and not self.payante_morte and c is self.mini[0] and re.search(
-                        r"HTTP (401|402|403)|API.?key|API_KEY|billing|credits? (are )?depleted|prepayment", str(e), re.I):
+                        r"HTTP (401|402|403)|API.?key|API_KEY|BILLING_DISABLED|billing (is |has been )?(not enabled|disabled)|"
+                        r"credits? (are )?depleted|prepayment", str(e), re.I) and not re.search(r"HTTP 429|RESOURCE_EXHAUSTED", str(e)):
+                    # (26/12/2026) un simple 429 « …check your plan and billing details » n'est PAS des crédits épuisés
                     self.payante_morte = True
                     # 🛑 règle : jamais de montage de repli (gratuit / sans IA) publié → arrêt net, rien n'est publié.
                     # Repli gratuit volontaire : variable MONTAGE_REPLI_GRATUIT = oui.
