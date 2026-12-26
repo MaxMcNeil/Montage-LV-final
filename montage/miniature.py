@@ -154,7 +154,26 @@ def _best_me_calc(src: Path, times: list, work: Path) -> list:
         sc, box = _face_score(f)
         if box is not None:
             res.append((sc, f, box))
+    # (26/12/2026) aucune image « de face, 2 yeux ouverts, regard caméra » parmi les silences (note < 5) : on cherche
+    # dans TOUTE la vidéo (60 images réparties) au lieu de garder une image tête baissée / main sur le menton
+    if not res or max(r[0] for r in res) < 5.0:
+        try:
+            dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                        str(src)], capture_output=True, text=True, timeout=60).stdout.strip() or 0)
+        except (subprocess.SubprocessError, OSError, ValueError):
+            dur = 0.0
+        for k in range(60 if dur > 20 else 0):
+            f = _frame(src, dur * (k + 0.5) / 60, work / f"moi_g{k}.jpg")
+            if not f:
+                continue
+            sc, box = _face_score(f)
+            if box is not None:
+                res.append((sc, f, box))
+        log.info("miniature : image de face cherchée dans toute la vidéo (meilleure note %.1f)", max((r[0] for r in res), default=-1))
     res.sort(key=lambda r: -r[0])
+    if res and res[0][0] < 5.0:
+        log.warning("miniature : aucune image de toi de face regard caméra → miniature sans ton visage (jamais une image ratée)")
+        return []
     good = [r for r in res if r[0] >= res[0][0] - abs(res[0][0]) * 0.2] if res else []   # 2e choix seulement s'il est presque aussi bon
     return [(f, box) for _, f, box in good]
 
