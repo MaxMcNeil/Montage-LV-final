@@ -471,6 +471,8 @@ jobs:
         if: steps.fetch.outputs.skip != '1' && hashFiles('input/document/commentaire-document.json') != ''
         continue-on-error: true
         timeout-minutes: 60
+        env:
+          WHISPER_MODEL: small      # repli local si Groq est indisponible : assez précis pour retrouver tes citations
         run: |
           python3 -m montage.document --json input/document/commentaire-document.json --pages input/document/pages \
             --work work output/montage-final.mp4 output/montage-shorts-vertical.mp4
