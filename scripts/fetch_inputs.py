@@ -371,7 +371,7 @@ def passages_commentaire(joints: str | None = None, local: list | None = None) -
     """MODE COMMENTAIRE : la liste des passages écrite par le prompteur (montage-joints/commentaire-passages.json) →
     input/commentaire-passages.json. Rangée avec la vidéo commentée après un montage réussi (jamais reprise par erreur
     pour une autre vidéo). Absente : le montage le dit dans PLAN.md et se fait comme d'habitude (jamais bloquant)."""
-    if not commentaire_actif():
+    if not commentaire_actif() or DOC_ACTIF[0]:
         return
     joints = (joints or os.environ.get("CHAINE_JOINTS") or os.environ.get("MONTAGE_JOINTS_DRIVE")
               or "montage-joints").strip().strip("/")
@@ -411,7 +411,68 @@ def passages_commentaire(joints: str | None = None, local: list | None = None) -
         lst.write_text(old + "commentaire-passages.json\n", encoding="utf-8")
 
 
+DOC_ACTIF = [False]
+
+
+def document_commentaire(rem: str | None, joints: str) -> set:
+    """📄 MODE COMMENTAIRE D'UN DOCUMENT (27/12/2026) : la liste des citations écrite par le prompteur
+    (montage-joints/commentaire-document.json) + les pages du document (Drive montage-documents/<dossier>/) →
+    input/document/. Choisie seulement si elle est PLUS RÉCENTE que la liste d'un commentaire de vidéo (jamais une vieille
+    liste appliquée à un nouveau commentaire). Retourne les noms des fichiers du document (PDF / photos) : ce ne sont
+    jamais des pièces jointes à insérer telles quelles. Jamais bloquant."""
+    if not commentaire_actif() or not rem:
+        return set()
+    r = sh(["rclone", "lsjson", f"{rem}:{joints}", "--files-only", "--include", "commentaire-*.json"], check=False)
+    try:
+        dates = {x["Name"]: x.get("ModTime") or "" for x in json.loads(r.stdout or "[]")}
+    except ValueError:
+        return set()
+    if "commentaire-document.json" not in dates:
+        return set()
+    if dates.get("commentaire-passages.json", "") > dates["commentaire-document.json"]:
+        print("Mode commentaire : la liste d'un commentaire de VIDÉO est plus récente que celle du document → commentaire de vidéo")
+        return set()
+    dst = IN / "document"
+    shutil.rmtree(dst, ignore_errors=True)
+    (dst / "pages").mkdir(parents=True, exist_ok=True)
+    j = dst / "commentaire-document.json"
+    sh(["rclone", "copyto", f"{rem}:{joints}/commentaire-document.json", j, "-q", "--retries", "3"], check=False)
+    try:
+        d = json.loads(j.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        print("::warning::mode document : commentaire-document.json illisible → montage normal")
+        return set()
+    fichiers = set((d.get("document") or {}).get("fichiers") or [])
+    sh(["rclone", "copy", f"{rem}:montage-documents/{d.get('dossier', '')}", dst / "pages", "-q", "--retries", "3"], check=False)
+    manquent = [p["image"] for p in d.get("pages") or [] if not (dst / "pages" / p["image"]).exists()]
+    if manquent or not d.get("pages"):
+        msg = f"mode document : pages du document absentes de Drive montage-documents ({', '.join(manquent[:3])}) → document non affiché"
+        print(f"::warning::{msg}")
+        WARN.append(msg)
+        shutil.rmtree(dst, ignore_errors=True)
+        return fichiers
+    DOC_ACTIF[0] = True
+    print(f"📄 Mode commentaire d'un DOCUMENT : « {(d.get('document') or {}).get('titre') or '?'} » — "
+          f"{len(d.get('ouvertures') or []) + len(d.get('passages') or [])} citation(s), {len(d.get('renvois') or [])} renvoi(s), "
+          f"{len(d.get('pages') or [])} page(s)")
+    lst = IN / "joints-utilises-doc.txt"
+    lst.write_text("\n".join(["commentaire-document.json"] + sorted(fichiers)) + "\n", encoding="utf-8")
+    return fichiers
+
+
 MEDIA_RE = re.compile(r"\.(" + "|".join(e.lstrip(".") for e in VIDEO + IMAGE) + r")$", re.I)
+
+
+def _ajouter_doc_utilises():
+    """Fichiers du document commenté (+ sa liste) ajoutés à joints-utilises.txt : rangés après un montage réussi."""
+    d = IN / "joints-utilises-doc.txt"
+    if not d.exists():
+        return
+    u = IN / "joints-utilises.txt"
+    old = u.read_text(encoding="utf-8").split() if u.exists() else []
+    new = [x for x in d.read_text(encoding="utf-8").splitlines() if x.strip() and x not in old]
+    if new:
+        u.write_text("\n".join(old + new) + "\n", encoding="utf-8")
 
 
 def chaine():
@@ -444,10 +505,12 @@ def chaine():
             "que RCLONE_CONFIG du dépôt fond vert. Le fichier est gardé 2 jours dans Drive, dossier chaine/.")
     main_video = vids[0]
     reprendre_joints(rem, joints)
+    doc_fichiers = document_commentaire(rem, joints)
     # photos / vidéos du dossier montage-joints
     ls = sh(["rclone", "lsf", f"{rem}:{joints}", "--files-only", "-R"], check=False)
     # ta vidéo brute « moi… » (source du fond vert) n'est JAMAIS un extrait, et n'est jamais retirée de ton Drive
-    tout = [l.strip() for l in (ls.stdout or "").splitlines() if MEDIA_RE.search(l.strip())]
+    # 📄 les photos du document commenté non plus (le document s'affiche autrement : surligné au fil de ta voix)
+    tout = [l.strip() for l in (ls.stdout or "").splitlines() if MEDIA_RE.search(l.strip()) and l.strip() not in doc_fichiers]
     pris = [l for l in tout if not is_mine(Path(l).name)]
     if len(pris) < len(tout):
         print(f"Dossier « {joints} » : ta vidéo « moi… » est ignorée (déjà montée via le fond vert, laissée sur ton Drive)")
@@ -475,6 +538,7 @@ def chaine():
             ok.append(str(f.relative_to(jd)))
         (IN / "joints-utilises.txt").write_text("\n".join(ok) + ("\n" if ok else ""), encoding="utf-8")
         print(f"Dossier « {joints} » : {len(ok)} fichier(s) → " + ", ".join(ok))
+    _ajouter_doc_utilises()
     # tes captures / photos / vidéos déposées dans une RELEASE de ce dépôt (n'importe quel nom, ex. « Pour_Montages »,
     # moins de 3 jours, pas encore utilisée) : prises aussi en chaîne — avant, seul le dossier Drive était lu
     consumed = []
