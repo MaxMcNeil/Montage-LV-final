@@ -465,6 +465,16 @@ jobs:
           python3 -m montage --video "${{ steps.fetch.outputs.video }}" --attachments input/attachments \
             --notes input/notes.txt --options input/options.json --out output --work work
 
+      # 📄 commentaire d'un DOCUMENT (PDF / photo) : le document s'affiche en grand quand tu le cites, surligné au fil de ta
+      #    voix, + renvois (« quand tu parles de 117 %, le 117 % du document s'affiche »). Jamais bloquant.
+      - name: 📄 Document commenté — affiché quand tu le cites (surligné au fil de ta voix)
+        if: steps.fetch.outputs.skip != '1' && hashFiles('input/document/commentaire-document.json') != ''
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          python3 -m montage.document --json input/document/commentaire-document.json --pages input/document/pages \
+            --work work output/montage-final.mp4 output/montage-shorts-vertical.mp4
+
       - name: Publier (release « out-montage » ou Google Drive)
         if: steps.fetch.outputs.skip != '1' && env.CHAINE_ID == ''
         id: pub
