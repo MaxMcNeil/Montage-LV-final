@@ -220,6 +220,9 @@ def render_panel(kind: str, pw: int, ph: int, data: dict, out: Path, name: str) 
     "size": (w,h) du png}. La photo est animée (lent travelling) par ffmpeg derrière le trou du cadre."""
     out.mkdir(parents=True, exist_ok=True)
     P = C.SHADOW_PAD
+    if kind == "article":      # langue de la vidéo, sur le sujet, récent — sinon la carte n'existe pas
+        from .presse_carte import controle
+        controle(data)
     img = data.get("image")
     label, sub, credit = data.get("label", ""), data.get("sublabel", ""), data.get("credit", "")
     photo = None
@@ -309,10 +312,13 @@ def render_panel(kind: str, pw: int, ph: int, data: dict, out: Path, name: str) 
         m = 36
         src = (data.get("source") or "").upper()
         fs = _font("sans", 36, True, src)
-        draw_lines(d, [src[:32]], fs, 36, (P + m, P + 26, pw * 0.6, 46), C.RED)
+        d.rounded_rectangle((P, P, P + pw - 1, P + hdr - 14), C.PANEL_RADIUS, fill=C.RED)
+        d.rectangle((P, P + 40, P + pw - 1, P + hdr - 8), fill=C.RED)
+        d.rectangle((P, P + hdr - 8, P + pw - 1, P + hdr - 2), fill=C.NAVY_DEEP)
+        draw_lines(d, [src[:32]], fs, 36, (P + m, P + 20, pw * 0.6, 46), (255, 255, 255))
         if data.get("date"):
             fd = _font("sans", 32, True, data["date"])
-            draw_lines(d, [data["date"]], fd, 32, (P + pw * 0.55, P + 30, pw * 0.45 - m, 44), (70, 70, 78), align="right")
+            draw_lines(d, [data["date"]], fd, 32, (P + pw * 0.55, P + 24, pw * 0.45 - m, 44), (255, 255, 255), align="right")
         top = hdr + (hole[3] + 26 if hole else 10)
         d.rectangle((P + m, P + top - 12, P + pw - m, P + top - 10), fill=(200, 192, 178))
         avail = ph - top - 80

@@ -16,6 +16,9 @@ VIDES_AR = set("في من على إلى الى عن مع هذا هذه ذلك ت
 EN = set("the and of to in is for on with that by from this was are has have will says said after over about".split())
 FR = set("le la les des du de et en un une est pour dans sur que qui par pas plus au aux avec ce cette selon".split())
 IT = set("il lo gli della delle dei che non per con una sono nel alla anche".split())
+ES = set("los las el del según una por con casi más sus al y hacia tras".split())
+PT = set("não dos uma com os ao mais são após pelo pela".split())
+DE = set("der und das ist nicht mit ein eine für auf von den dem".split())
 
 
 def _norm(t: str) -> str:
@@ -25,15 +28,20 @@ def _norm(t: str) -> str:
 
 
 def langue(texte: str) -> str:
-    """'ar', 'fr', 'en', 'it' ou '' (trop court / incertain)."""
+    """'ar', 'fr', 'en', 'it', 'es', 'pt', 'de', 'tr' ou '' (trop court / incertain)."""
     t = str(texte or "")
     lettres = [c for c in t if c.isalpha()]
     if len(lettres) < 12:
         return ""
     if sum(1 for c in lettres if "\u0600" <= c <= "\u06FF") / len(lettres) > 0.4:
         return "ar"
-    mots = re.findall(r"[a-zA-Zàâäéèêëîïôöùûüç']+", t.lower())
-    sc = {"en": sum(w in EN for w in mots), "fr": sum(w in FR for w in mots), "it": sum(w in IT for w in mots)}
+    if len(re.findall(r"[ğışĞİŞ]", t)) >= 2:
+        return "tr"
+    mots = re.findall(r"[a-zA-Zàâäáéèêëíîïñóôöõãúùûüç']+", t.lower())
+    sc = {"en": sum(w in EN for w in mots), "fr": sum(w in FR for w in mots), "it": sum(w in IT for w in mots),
+          "es": sum(w in ES for w in mots) + 2 * bool(re.search(r"ñ|¿|¡|ción\b", t.lower())),
+          "pt": sum(w in PT for w in mots) + 2 * bool(re.search(r"ção\b|ões\b", t.lower())),
+          "de": sum(w in DE for w in mots)}
     best = max(sc, key=sc.get)
     if sc[best] == 0:
         return ""
