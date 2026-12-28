@@ -468,7 +468,7 @@ jobs:
       # 📄 commentaire d'un DOCUMENT (PDF / photo) : le document s'affiche en grand quand tu le cites, surligné au fil de ta
       #    voix, + renvois (« quand tu parles de 117 %, le 117 % du document s'affiche »). Jamais bloquant.
       - name: 📄 Document commenté — affiché quand tu le cites (surligné au fil de ta voix)
-        if: steps.fetch.outputs.skip != '1' && hashFiles('input/document/commentaire-document.json') != ''
+        if: steps.fetch.outputs.skip != '1' && hashFiles('input/document/commentaire-document.json') != '' && hashFiles('output/short.rendu') == ''
         continue-on-error: true
         timeout-minutes: 60
         env:

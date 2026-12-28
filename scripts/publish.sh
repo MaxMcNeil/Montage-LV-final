@@ -37,6 +37,8 @@ if head -1 output/PLAN.md 2>/dev/null | grep -q "✅"; then VERDICT="✅ prêt �
 FMT=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 output/montage-final.mp4 2>/dev/null \
       | awk -F, '{print ($1 >= $2) ? "HORIZONTAL" : "VERTICAL"}')
 NAME="A-PUBLIER-montage-${BASE:-video}-${FMT:-video}.mp4"
+# ⚡ commentaire en Short : son nom le dit → la publication le programme comme Short (jamais en direct ni en Première)
+[ -s output/short.flag ] && NAME="A-PUBLIER-montage-${BASE:-video}-SHORT.mp4"
 cp "$F" "output/$NAME"
 # vidéo horizontale + Shorts enchaînés : version VERTICALE propre, c'est elle qui part aux Shorts
 SNAME="$NAME"; EXTRA=()
