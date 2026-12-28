@@ -34,14 +34,14 @@ SHADOW_PAD = 48          # marge autour des cadres pour l'ombre portée
 # --- couleurs (RGB) -------------------------------------------------------------------------------------------
 NAVY = (20, 33, 61)
 NAVY_DEEP = (11, 19, 38)
-CREAM = (244, 239, 230)
-PAPER = (250, 247, 241)
-GOLD = (201, 162, 39)
+CREAM = (255, 255, 255)      # habillage « chaîne info » : blanc franc
+PAPER = (255, 255, 255)
+GOLD = (204, 0, 18)          # accent des cartes : rouge information
 GOLD_HI = (255, 204, 72)     # or lumineux : mots clés et textes courts (contraste ≥ 10:1 sur le bleu nuit)
 SUB_YELLOW = (255, 238, 150)  # sous-titres des extraits (jaune pâle : on distingue tout de suite la voix de l'extrait)
 INK = (27, 27, 31)
 GREY = (110, 110, 116)
-RED = (164, 22, 26)
+RED = (204, 0, 18)
 
 
 def ass_color(rgb: tuple, alpha: int = 0) -> str:
@@ -58,9 +58,9 @@ def ff_color(rgb: tuple, a: float = 1.0) -> str:
 # --- polices ---------------------------------------------------------------------------------------------------
 # Familles (installées par le workflow : paquet fonts-noto-core). Repli automatique si absentes.
 FONT_FAMILY = {
-    "serif": "Noto Serif",
+    "serif": "Noto Sans",        # chaîne info : tout en sans-serif gras
     "sans": "Noto Sans",
-    "serif_ar": "Noto Naskh Arabic",
+    "serif_ar": "Noto Sans Arabic",
     "sans_ar": "Noto Sans Arabic",
 }
 

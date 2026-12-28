@@ -258,6 +258,8 @@ def main(argv=None) -> int:
 
     # 2) pièces jointes + plan éditorial
     ai = AI()
+    from .presse_carte import preparer
+    preparer(ai, lang, " ".join(s_["text"] for s_ in sents))
     from . import photo_presse as _pp
     _pp.VERIF = ai          # l'IA regarde chaque photo de personne avant qu'elle entre au montage
     att = list_attachments(Path(a.attachments))
@@ -602,9 +604,13 @@ def main(argv=None) -> int:
                 data_ = {"source": src_.get("source") or src_.get("domaine", ""), "date": _fmt_date(src_.get("date", "")),
                          "headline": src_["titre"], "domain": src_.get("domaine", ""),
                          "image": open_image(img_) if img_ else None}
-                return {"kind": "article", "s0": s_, "s1": s_, "trigger": "", "priority": 2, "label": src_["titre"][:60],
-                        "source": f"{src_.get('source')} — {src_.get('url')}",
-                        "asset": render_panel("article", pw, ph, data_, pdir, f"artr{k_}")}
+                try:
+                    asset_ = render_panel("article", pw, ph, data_, pdir, f"artr{k_}")
+                except Exception as e_:  # noqa: BLE001 - carte refusée (langue, sujet, date) : rien à l'écran
+                    log.info("  carte écartée : %s", e_)
+                    return None
+                return {"kind": "article", "s0": s_, "s1": s_, "trigger": "", "priority": 2, "label": data_["headline"][:60],
+                        "source": f"{src_.get('source')} — {src_.get('url')}", "asset": asset_}
             if kind_ == "photo":
                 lab_ = src_.get("label") or _pretty(src_["name"])
                 data_ = {"label": lab_, "sublabel": "", "text": "", "image": open_image(src_["path"]),
