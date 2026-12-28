@@ -399,6 +399,13 @@ def calque_drapeaux(codes: list) -> np.ndarray | None:
     return np.asarray(fond)
 
 
+def deja_sous_titree(video) -> bool:
+    """Vidéo traduite par le prompteur : ses gros sous-titres sont déjà incrustés dans un bandeau en haut."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=comment", "-of", "csv=p=0", str(video)],
+                       capture_output=True, text=True, timeout=120)
+    return "sous-titres incrustés" in r.stdout
+
+
 def probe_duree(path) -> float:
     from .util import probe
     return float(probe(path)["duration"])
@@ -427,6 +434,7 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     debut_phrase = True
     vw, vh = video_wh
     vertical_v = vh > vw * 1.15 if vw else False
+    st = bool(video) and deja_sous_titree(video)        # jamais deux couches de sous-titres, rien sur son bandeau
     from .util import probe
     info_m = probe(moi)
     dims, dernier = (info_m["w"], info_m["h"]), [(0.5, 0.36)]
@@ -452,7 +460,10 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
             flux = _lire(moi, p["a"], p["n"], cadre_moi(moi, p, dims, dernier), W, H)
         else:
             if vertical_v:
-                flux = _lire(video, p["a"], p["n"], f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}", W, H)
+                # sous-titrée : aucun rognage (le bandeau du haut reste entier)
+                vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2" if st else
+                      f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}")
+                flux = _lire(video, p["a"], p["n"], vf, W, H)
             else:
                 fh = int(round(W * vh / vw / 2)) * 2 if vw else 608
                 y0 = 640 - fh // 2 if fh < 760 else 260
@@ -469,7 +480,7 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
             if g and p["type"] == "moi" and 0 <= t - g[0]["t0"] < 0.2 and g[-1]["w"].endswith(("!", "?")):
                 secousse = 14 * (1 - (t - g[0]["t0"]) / 0.2)
             img = cadrer(src, zoom, dx=secousse * np.sin(image_n * 2.4), dy=secousse * np.cos(image_n * 1.7)) \
-                if p["type"] == "moi" or vertical_v else src.copy()
+                if p["type"] == "moi" or (vertical_v and not st) else src.copy()
             doc = next((d for d in docs if d[0] <= t < d[1]), None)
             if doc:
                 if doc[2] not in lecteurs_doc:
@@ -484,10 +495,10 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                 img = img.copy()
             if not doc:                                            # le document affiche déjà son propre texte
                 if p["type"] == "clip":
-                    poser(img, b_ecoute, 150)
+                    poser(img, b_ecoute, 1400 if st else 150)
                     if b_source is not None:
-                        poser(img, b_source, 290)
-                if g and g[0]["t0"] - 0.05 <= t <= g[-1]["t1"] + 0.35 and g[0]["src"] == p["type"]:
+                        poser(img, b_source, 1540 if st else 290)
+                if not (st and p["type"] == "clip") and g and g[0]["t0"] - 0.05 <= t <= g[-1]["t1"] + 0.35 and g[0]["src"] == p["type"]:
                     actif = max(i for i, w in enumerate(g) if w["t0"] <= t + 0.05) if g[0]["t0"] <= t + 0.05 else 0
                     cle = (gi, actif)
                     if cle not in cache:
