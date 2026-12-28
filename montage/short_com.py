@@ -340,8 +340,73 @@ def cadre_moi(path, p: dict, dims: tuple, dernier: list) -> str:
 
 # ------------------------------------------------------------------ rendu
 ECOUTE = {"fr": "ÉCOUTEZ ÇA", "ar": "اسمعوا هذا", "it": "ASCOLTATE", "en": "LISTEN TO THIS"}
+def ecran_noir(path, duree: float, src_w: int, src_h: int) -> bool:
+    """Objectif caché (chaîne arabe sans visage) : 5 images de ton enregistrement, toutes presque noires."""
+    if not src_w or not src_h:
+        return False
+    lum = []
+    for pc in (0.1, 0.3, 0.5, 0.7, 0.9):
+        lum.append(float(next(_lire(path, duree * pc, 1, "scale=32:32", 32, 32)).mean()))
+    return float(np.mean(lum)) < 25
+
+
+def fond_sans_visage(video: Path, wh: tuple, a: float, n: int, dv: float):
+    """À la place de ta caméra : la vidéo commentée SANS son, dans une fenêtre sur fond flouté (jamais plein écran)."""
+    vw, vh = wh
+    fw = 960
+    fh = int(round(fw * vh / vw / 2)) * 2 if vw else 540
+    if fh > 1000:                       # vidéo verticale : fenêtre plus étroite, au-dessus des sous-titres
+        fh = 1000
+        fw = int(round(fh * vw / vh / 2)) * 2
+    vf = (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,"
+          f"boxblur=10:2,scale={W}:{H},eq=brightness=-0.28[bg];[y]scale={fw}:{fh},pad={fw + 8}:{fh + 8}:4:4:white[fg];"
+          f"[bg][fg]overlay=(W-w)/2:{max(330, 760 - fh // 2)}")
+    a = a % max(0.5, dv - n / FPS - 0.2) if dv > n / FPS + 0.7 else 0.0
+    return _lire(video, a, n, vf, W, H)
+
+
+def fond_document(page: Path, n: int):
+    """Sans visage et sans vidéo (PDF / photo) : la page entre deux citations, sur fond flouté, avec un lent zoom."""
+    from PIL import ImageEnhance, ImageFilter
+    with Image.open(page) as im:
+        im = im.convert("RGB")
+        k = max(W / im.width, H / im.height)
+        bg = im.resize((int(im.width * k) + 1, int(im.height * k) + 1)).crop((0, 0, W, H)).filter(ImageFilter.GaussianBlur(28))
+        bg = ImageEnhance.Brightness(bg).enhance(0.4)
+        k = min(960 / im.width, 800 / im.height)
+        fg = im.resize((max(2, int(im.width * k)), max(2, int(im.height * k))), Image.LANCZOS)
+        bg.paste(fg, ((W - fg.width) // 2, 330 + (800 - fg.height) // 2))
+    a = np.asarray(bg)
+    for _ in range(n):
+        yield a
+
+
+def calque_drapeaux(codes: list) -> np.ndarray | None:
+    """Drapeau(x) du pays traité (Shorts arabes), sous les sous-titres."""
+    if not codes:
+        return None
+    from .drapeaux import coller
+    fond = Image.new("RGB", (W, 200), (0, 0, 0))
+    larg = 170
+    droite = (W + len(codes) * larg + (len(codes) - 1) * 16) // 2
+    h = coller(fond, codes, droite, 24, larg)
+    if not h:
+        return None
+    alpha = Image.new("L", (W, 200), 0)
+    d = ImageDraw.Draw(alpha)
+    d.rounded_rectangle((droite - len(codes) * (larg + 16) + 12, 20, droite + 4, 24 + h + 4), radius=13, fill=255)
+    fond.putalpha(alpha)
+    return np.asarray(fond)
+
+
+def probe_duree(path) -> float:
+    from .util import probe
+    return float(probe(path)["duration"])
+
+
 def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tuple, titre: str, source: str,
-           sortie_muette: Path, docs: list | None = None, lang: str = "fr") -> list:
+           sortie_muette: Path, docs: list | None = None, lang: str = "fr",
+           noir: bool = False, pages: list | None = None, drapeaux: list | None = None) -> list:
     """Écrit la vidéo (sans son). docs : [(t0, t1, clip_document)]. Renvoie les instants des transitions (pour le son)."""
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
                             "-i", "-", "-c:v", "libx264", "-preset", os.environ.get("X264_PRESET", "veryfast"), "-crf", "19",
@@ -355,6 +420,9 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     b_source = image_bandeau(source[:60], 34, (10, 10, 14, 190), 90) if source else None
     docs = docs or []
     lecteurs_doc = {}
+    drap = calque_drapeaux(drapeaux or [])
+    dv = float(probe_duree(video)) if noir and video else 0.0
+    curseur, k_page = 0.0, 0
     impacts, k_tr, k_zoom, gi, image_n, dernier_tr = [], 0, 0, 0, 0, 0.0
     debut_phrase = True
     vw, vh = video_wh
@@ -374,7 +442,13 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                 impacts.append(p["t"])
         else:
             genre = None
-        if p["type"] == "moi":
+        if p["type"] == "moi" and noir and video:
+            flux = fond_sans_visage(video, video_wh, curseur, p["n"], dv)
+            curseur += p["n"] / FPS + 7.0                      # jamais deux fois le même moment d'affilée
+        elif p["type"] == "moi" and noir and pages:
+            flux = fond_document(pages[k_page % len(pages)], p["n"])
+            k_page += 1
+        elif p["type"] == "moi":
             flux = _lire(moi, p["a"], p["n"], cadre_moi(moi, p, dims, dernier), W, H)
         else:
             if vertical_v:
@@ -426,6 +500,8 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                     poser(img, b_titre, 80, echelle=1.0 + 0.09 * max(0.0, 1 - t / 0.2), alpha=min(1.0, (2.8 - t) / 0.25))
                 elif t >= 2.8 and p["type"] == "moi":
                     poser(img, b_petit, 150)
+            if drap is not None:
+                poser(img, drap, 1610)
             img[0:12, : int(W * min(1.0, t / total))] = (255, 214, 10)          # barre de progression
             enc.stdin.write(img.tobytes())
             image_n += 1
@@ -436,7 +512,7 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
 
 
 def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | None, inserts: list, out: Path, work: Path,
-              pages_dir: Path | None = None) -> dict:
+              pages_dir: Path | None = None, lang: str = "") -> dict:
     """Monte le Short complet dans `out`. Renvoie {"duree", "plans", "docs", "extraits"}."""
     work.mkdir(parents=True, exist_ok=True)
     yt = data.get("youtube") or {}
@@ -476,14 +552,28 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
                 docs.append((e["debut"], e["fin"], clip))
             except Exception as x:  # noqa: BLE001
                 log.warning("affichage du document %d non rendu : %s", k, str(x)[:160])
+    from .util import probe as _p
+    m = _p(moi)
+    noir = ecran_noir(moi, duree, m["w"], m["h"])
+    pages_noir = []
+    if noir and doc_mode and pages_dir:
+        pages_noir = [pages_dir / p["image"] for p in data.get("pages") or [] if (pages_dir / p["image"]).exists()]
+    if noir and not (video or pages_noir):
+        raise RuntimeError("écran noir et rien à montrer (ni vidéo commentée, ni page du document)")
+    codes = []
+    langue = str(data.get("langue") or lang or "fr")[:2]
+    if langue == "ar":                                             # Short arabe : drapeau du pays traité
+        from .drapeaux import pays_de
+        codes = pays_de(titre, str(yt.get("titre") or ""), str(yt.get("description") or ""),
+                        " ".join(str(t) for t in yt.get("tags") or []), " ".join(w["w"] for w in words))
     muette = work / "short-muet.mp4"
-    impacts = rendre(plans, mots, moi, video, wh, titre, source, muette, docs, str(data.get("langue") or "fr"))
+    impacts = rendre(plans, mots, moi, video, wh, titre, source, muette, docs, langue, noir, pages_noir, codes)
     son = work / "short-son.wav"
     bande_son(plans, moi, video, son, impacts)
     out.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(muette), "-i", str(son), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(out)], check=True)
-    return {"duree": plans[-1]["t"] + plans[-1]["n"] / FPS, "plans": len(plans), "docs": len(docs),
+    return {"noir": noir, "duree": plans[-1]["t"] + plans[-1]["n"] / FPS, "plans": len(plans), "docs": len(docs),
             "extraits": sum(1 for p in plans if p.get("role") == "extrait")}
 
 
@@ -512,7 +602,7 @@ def monter(data: dict, src: Path, info: dict, words: list, sents: list, att_dir:
         oublies = len(passages) - len(inserts)
     outd.mkdir(parents=True, exist_ok=True)
     final = outd / "montage-final.mp4"
-    r = assembler(src, words, float(info["duration"]), data, video, inserts, final, work / "short", pages_dir)
+    r = assembler(src, words, float(info["duration"]), data, video, inserts, final, work / "short", pages_dir, lang)
     (outd / "short.rendu").write_text("1")             # le document y est déjà affiché : pas de 2e passage
     yt = data.get("youtube") or {}
     titre = str(yt.get("titre") or yt.get("accroche") or "Le NON").strip()[:95]
@@ -528,9 +618,15 @@ def monter(data: dict, src: Path, info: dict, words: list, sents: list, att_dir:
     if str(data.get("mode") or "") == "document" and not r["docs"]:
         notes.append("⚠ aucune citation du document retrouvée dans ta voix : le document n'est pas affiché")
     try:
+        if r["noir"]:                  # sans visage : image tirée du Short lui-même (jamais un écran noir)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(final), "-frames:v", "1", "-q:v", "2",
+                            str(outd / "miniature.jpg")], check=True)
+            raise StopIteration
         from . import miniature as MI
         MI.make(outd / "miniature.jpg", work / "short" / "mini", lang, str(yt.get("accroche") or titre), src,
                 [w["t1"] + 0.05 for w in words[:: max(1, len(words) // 12)]], None, None)
+    except StopIteration:
+        pass
     except Exception as e:  # noqa: BLE001
         log.warning("miniature du Short non faite : %s", e)
     plan = [f"# {'✅ PRÊT À PUBLIER' if ok else '⚠ À VÉRIFIER AVANT DE PUBLIER'}", "",
