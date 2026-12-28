@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 from . import config as C
+from .motcle import du_titre
 from .config import GEOM, SIZE, ass_color, fam, is_rtl, ui
 from .timeline import out_time, seg_at
 from .util import norm
@@ -215,9 +216,10 @@ class ASS:
         def boite(a, b, c, d, coul, calque, alpha="00", t=0.0):
             self.add(t0 + t, t1, "Box", r"{\an7\pos(0,0)\fad(160,250)\1c" + ass_color(coul) + r"\1a&H" + alpha +
                      r"&\p1}" + f"m {a} {b} l {c} {b} l {c} {d} l {a} {d}" + r"{\p0}", layer=calque)
-        tw_ = int(len(tag) * th * 0.46 + 52)
+        tw_ = int(len(tag) * th * 0.52 + 56)
         tx0 = x1 - tw_ if rtl else x0
-        boite(tx0, y - th, tx0 + tw_, y, C.RED, 4)
+        if tag:
+            boite(tx0, y - th, tx0 + tw_, y, C.RED, 4)
         boite(x0, y, x1, bas, (255, 255, 255), 4)
         boite(x0, bas, x1, bas + 14, C.RED, 4)
         an, ax = (6, x1 - 26) if rtl else (4, x0 + 26)
@@ -228,17 +230,16 @@ class ASS:
                  r"\bord0\shad0\fad(200,250)}" + r"\N".join(esc(x) for x in lines), layer=5)
         self.bandes.append((t0, t1))
 
-    def hook(self, text: str, t0: float = 0.25, t1: float = 4.2):
+    def hook(self, text: str, t0: float = 0.25, t1: float = 4.2, mot: str = ""):
         if not text:
             return
-        tag = {"fr": "À LA UNE", "ar": "عاجل", "it": "IN PRIMO PIANO", "en": "TOP STORY"}.get(self.lang[:2], "À LA UNE")
-        self.bandeau(t0, t1, tag, text)
+        self.bandeau(t0, t1, mot or du_titre(text), text)
 
     # ------------------------------------------------------------------ chapitres
-    def chapter(self, t0: float, num: int, title: str, dur: float = 5.0):
+    def chapter(self, t0: float, title: str, mot: str = "", dur: float = 5.0):
         if self.theme and self.o == "v":     # habillage vertical : le sujet est déjà affiché par l'habillage
             return
-        self.bandeau(t0, t0 + dur, f"{ui(self.lang, 'chapter').upper()} {num:02d}", title)
+        self.bandeau(t0, t0 + dur, mot or du_titre(title), title)
 
     # ------------------------------------------------------------------ extraits insérés
     def insert(self, t0: float, dur: float, ins: dict, subtitles: bool = True):
