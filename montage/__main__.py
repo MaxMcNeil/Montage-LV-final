@@ -659,6 +659,11 @@ def main(argv=None) -> int:
         except Exception as e:  # noqa: BLE001
             log.warning("régularité du rythme non appliquée : %s", e)
 
+    # fond de plateau de la chaîne (vidéo horizontale)
+    from . import render as _R
+    fond_ = Path(__file__).resolve().parents[1] / "chaines" / str((brand.get("profil") or {}).get("code") or "-") / "fond-plateau.jpg"
+    _R.FOND = str(fond_) if fond_.exists() else None
+
     # 5) ligne de temps
     from .media import black_start
     b0 = black_start(vsrc)

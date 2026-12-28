@@ -192,14 +192,17 @@ class ASS:
         rtl = is_rtl(self.lang)
         v = self.o == "v"
         mx = 40 if v else 70
-        fs = int((58 if v else 60) * self.k)
+        fs = int((74 if v else 82) * self.k)
         txt = text if rtl else text.upper()
-        per = lambda f: max(10, int((W - 2 * mx - 60) / (0.60 * f)))   # noqa: E731
+        per = lambda f: max(10, int((W - 2 * mx - 60) / (0.56 * f)))   # noqa: E731
         lines = _balance(txt.split(), per(fs))
-        while len(lines) > 2 and fs > 36:
+        if len(lines) > 1:       # deux lignes : un peu moins haut, pour rester loin du visage
+            fs = min(fs, int((66 if v else 72) * self.k))
+            lines = _balance(txt.split(), per(fs))
+        while len(lines) > 2 and fs > 40:
             fs -= 4
             lines = _balance(txt.split(), per(fs))
-        lh, th = int(fs * 1.2), int(58 * self.k)
+        lh, th = int(fs * 1.2), int(76 * self.k)
         bh = len(lines) * lh + 30
         bas = int(H * 0.945)
         if self.theme and v:
@@ -216,7 +219,7 @@ class ASS:
         tx0 = x1 - tw_ if rtl else x0
         boite(tx0, y - th, tx0 + tw_, y, C.RED, 4)
         boite(x0, y, x1, bas, (255, 255, 255), 4)
-        boite(x0, bas, x1, bas + 10, C.RED, 4)
+        boite(x0, bas, x1, bas + 14, C.RED, 4)
         an, ax = (6, x1 - 26) if rtl else (4, x0 + 26)
         self.add(t0 + 0.05, t1, "ChapNum", r"{\an5\pos(" + f"{tx0 + tw_ // 2},{y - th // 2}" + r")\fs" + str(int(th * 0.68)) +
                  r"\1c&HFFFFFF&\bord0\shad0\fad(160,250)}" + esc(tag), layer=5)

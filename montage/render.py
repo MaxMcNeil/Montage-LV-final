@@ -163,6 +163,22 @@ THEME_FAILS: list = []          # passages rendus SANS habillage après un éche
 # Habillage de chaîne (montage/chaine.py) : {"bug", "bug_xy", "end", "end_xy", "end_t0"} — None = aucun logo.
 BRAND: dict | None = None
 BRAND_FAILS: list = []          # segments rendus SANS logo après un échec (signalés dans PLAN.md)
+FOND: str | None = None         # fond de plateau de la chaîne (chaines/<code>/fond-plateau.jpg), vidéo horizontale
+
+
+def _fond(g: "Graph", ctx: "Ctx", source: str, sortie: str, fin: str = "") -> None:
+    """Derrière toi et la carte : le plateau de la chaîne ; sans lui, ton image floutée teintée bleu nuit (comme avant)."""
+    W, H = ctx.W, ctx.H
+    if FOND and ctx.o == "h" and Path(FOND).exists():
+        i = g.inp("-loop", "1", "-framerate", FPS, "-i", FOND)
+        g.add(f"[{source}]scale=16:16,format=yuv420p[{sortie}_v]")
+        g.add(f"[{i}:v]scale={W}:{H},setsar=1,format=yuv420p[{sortie}_f]")
+        g.add(f"[{sortie}_v]scale={W}:{H}[{sortie}_s];[{sortie}_s][{sortie}_f]overlay=shortest=1{fin}[{sortie}]")
+        return
+    g.add(f"[{source}]scale={W // 6}:{H // 6},boxblur=6:2,scale={W}:{H},eq=brightness=-0.06:saturation=0.5{fin}[{sortie}_b]")
+    g.add(f"color=c={C.ff_color(C.NAVY, 0.50)}:s={W}x{H}:r={FPS}[{sortie}_t]")
+    g.add(f"[{sortie}_b][{sortie}_t]overlay=shortest=1,format=yuv420p[{sortie}]")
+
 _TL = threading.local()         # par fil de rendu : t0 = début du segment dans la vidéo finale, off = logo désactivé
 
 
@@ -315,9 +331,7 @@ def render_split(seg, ctx: Ctx, out: Path):
     # GitHub est tuée). Les fondus d'entrée / sortie se font donc par transparence du composé POSÉ SUR ton plan plein
     # cadre, les deux branches avançant au même rythme (mémoire constante, quelle que soit la durée du plan).
     g.add("[cat]split=3[cbg][ccard][cplain]")
-    g.add(f"[cbg]scale={W // 6}:{H // 6},boxblur=6:2,scale={W}:{H},eq=brightness=-0.06:saturation=0.5[bg0]")
-    g.add(f"color=c={C.ff_color(C.NAVY, 0.50)}:s={W}x{H}:r={FPS}[tint]")
-    g.add("[bg0][tint]overlay=shortest=1[bg]")
+    _fond(g, ctx, "cbg", "bg")
     g.add(f"[ccard]{ctx.card_crop(cw, ch)},format=yuva420p[cv]")
     g.add(f"[{im_mask}:v]format=gray,scale={cw}:{ch}[mk]")
     if (cw, ch) == (W, H):   # habillage « story » : toi en plein écran (ni coins arrondis, ni filet, ni ombre)
@@ -509,10 +523,7 @@ def _opener_framed(seg, ctx: Ctx, out: Path, pa: Path, pb: Path, mode: str, open
     dout = min(0.45, N / FPS / 4)
     g.add(f"[{i_clip}:v]{norm},setpts=N/{FPS}/TB,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={N}[cl]")
     g.add(f"[{i_a}:v]fps={FPS},setsar=1,split=2[abg][acard]")
-    g.add(f"[abg]scale={W // 6}:{H // 6},boxblur=6:2,scale={W}:{H},eq=brightness=-0.06:saturation=0.5,"
-          f"trim=end_frame={N + 2}[bg0]")
-    g.add(f"color=c={C.ff_color(C.NAVY, 0.50)}:s={W}x{H}:r={FPS}[tint]")
-    g.add("[bg0][tint]overlay=shortest=1,format=yuv420p[bg]")
+    _fond(g, ctx, "abg", "bg", f",trim=end_frame={N + 2}")
     if mode == "cadre":
         geo = GEOM[ctx.o]["left"]
         cx, cy, cw, ch = geo["card"]
