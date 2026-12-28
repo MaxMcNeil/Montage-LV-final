@@ -211,6 +211,15 @@ def main(argv=None) -> int:
     sents = sentences(words)
     log.info("Transcription : %d mots, %d phrases, langue %s", len(words), len(sents), lang)
 
+    # ⚡ commentaire en SHORT (28/12/2026) : le prompteur l'a marqué dans sa liste → montage 9:16 dédié
+    from . import short_com as SC
+    doc_json = Path(a.cuts).parent / "document" / "commentaire-document.json"
+    liste = ([doc_json] if doc_json.exists() else []) + ([Path(a.cuts).parent / "commentaire-passages.json"]
+                                                          if opts.get("mode") == "commentaire" else [])
+    court = SC.est_short(liste[:1]) if opts.get("mode") == "commentaire" else None
+    if court:
+        return SC.monter(court, src, info, words, sents, Path(a.attachments), lang, outd, work, doc_json.parent / "pages")
+
     # 1b) chaîne : logo, nom, couleurs de l'habillage (dossier chaines/) — jamais bloquant
     brand = {"notes": []}
     chaine_why = ""

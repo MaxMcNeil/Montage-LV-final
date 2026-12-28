@@ -61,6 +61,8 @@ if [ "$MODE" = "publier" ]; then
   FMT=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$F" 2>/dev/null \
         | awk -F, '{print ($1 >= $2) ? "HORIZONTAL" : "VERTICAL"}')
   NAME="A-PUBLIER-montage-$SAFE-${FMT:-video}.mp4"
+  # ⚡ commentaire en Short : son nom le dit → la publication le programme comme Short (jamais en direct ni en Première)
+  [ -s output/short.flag ] && NAME="A-PUBLIER-montage-$SAFE-SHORT.mp4"
   ln -f "$F" "output/$NAME" 2>/dev/null || cp "$F" "output/$NAME"   # lien : pas de deuxième copie sur le disque
   # vidéo horizontale : le montage a aussi rendu une version VERTICALE propre → c'est elle qui part aux Shorts
   SNAME="$NAME"; EXTRA=()
