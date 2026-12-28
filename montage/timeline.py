@@ -360,7 +360,7 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
     # avec une carte à côté ; les cartes s'enchaînent sans plan plein entre elles
     plateau = orient == "h" and (os.environ.get("MONTAGE_PLATEAU") or "").strip().lower() == "oui"
     if plateau and ambient is not None and getattr(ambient, "carte", None) and sents:
-        # chapitres : « PARTIE 02 · titre » dans la carte à côté de toi (pas de bandeau par-dessus ton cadre)
+        # chapitres : « MOT-CLÉ · titre » dans la carte à côté de toi (pas de bandeau par-dessus ton cadre)
         for n_, c_ in enumerate(chapters):
             if n_ == 0 or c_["s"] >= len(sents):
                 continue
@@ -371,8 +371,7 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
                     en = p["t"] - 0.6
             if en - st < 3.0 or st < t_lo or en > t_hi or any(not (en <= o["st"] or st >= o["en"]) for o in chosen):
                 continue
-            lab = {"fr": "PARTIE", "ar": "الجزء", "it": "PARTE", "en": "PART"}.get(opts.get("lang") or "fr", "PARTIE")
-            asset = ambient.carte("quote", {"text": str(c_.get("title") or ""), "label": f"{lab} {n_ + 1:02d}"}, f"chap{n_ + 1:02d}")
+            asset = ambient.carte("quote", {"text": str(c_.get("title") or ""), "label": str(c_.get("mot") or "")}, f"chap{n_ + 1:02d}")
             if asset:
                 chosen.append({"v": {"kind": "quote", "label": str(c_.get("title") or "")[:80], "source": "chapitre",
                                      "asset": asset, "ambient": True}, "st": q(st), "en": q(en), "ambient": True})

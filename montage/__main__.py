@@ -735,6 +735,12 @@ def main(argv=None) -> int:
         vis_, amb_fn = [], None
         inserts = [i for i in inserts if i.get("commentaire")]
         com_info["sans_cartes"] = n_drop
+    # étiquette rouge des bandeaux : un mot propre au sujet (accroche + chaque chapitre)
+    from .motcle import mots as mots_cles
+    m_ = mots_cles(ai, lang, [plan.get("hook") or plan.get("title") or ""] + [c["title"] for c in plan["chapters"]])
+    plan["mot"] = m_[0]
+    for c, x in zip(plan["chapters"], m_[1:]):
+        c["mot"] = x
     segs, chosen = schedule(words, sents, keep, vis_, inserts, plan["chapters"], info["duration"], opts, orient,
                             opener=opener, sil=sil_all, voice_free=voice_free, energy=energy, stats=zstats,
                             outro=outro_v, env=env_son, min_start=b0, ambient=amb_fn)
@@ -820,7 +826,7 @@ def main(argv=None) -> int:
         h0 = (segs[0].dur + 0.25) if opener and segs and segs[0].kind == "insert" else 0.25
         hook_end = h0 + 4.2 if plan.get("hook") else 0.0
         if plan.get("hook"):
-            sub.hook(plan["hook"], h0, hook_end)
+            sub.hook(plan["hook"], h0, hook_end, plan.get("mot", ""))
         chap_times = []
         for i, c in enumerate(plan["chapters"]):
             t = out_time(segs, sents[c["s"]]["t0"]) if c["s"] < len(sents) else None
@@ -837,7 +843,7 @@ def main(argv=None) -> int:
             if dur < 2.6:
                 continue
             if not (orient == "h" and (os.environ.get("MONTAGE_PLATEAU") or "").strip().lower() == "oui"):
-                sub.chapter(t, i + 1, c["title"], dur=dur)   # (plateau : le chapitre est dans la carte à côté de toi)
+                sub.chapter(t, c["title"], c.get("mot", ""), dur=dur)   # (plateau : le chapitre est dans la carte à côté de toi)
             chap_times.append(t)
         for s in segs:
             if s.kind == "insert":
