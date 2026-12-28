@@ -339,8 +339,9 @@ def cadre_moi(path, p: dict, dims: tuple, dernier: list) -> str:
 
 
 # ------------------------------------------------------------------ rendu
+ECOUTE = {"fr": "ÉCOUTEZ ÇA", "ar": "اسمعوا هذا", "it": "ASCOLTATE", "en": "LISTEN TO THIS"}
 def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tuple, titre: str, source: str,
-           sortie_muette: Path, docs: list | None = None) -> list:
+           sortie_muette: Path, docs: list | None = None, lang: str = "fr") -> list:
     """Écrit la vidéo (sans son). docs : [(t0, t1, clip_document)]. Renvoie les instants des transitions (pour le son)."""
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
                             "-i", "-", "-c:v", "libx264", "-preset", os.environ.get("X264_PRESET", "veryfast"), "-crf", "19",
@@ -350,7 +351,7 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     cache: dict = {}
     b_titre = image_bandeau(titre, 100, (214, 20, 32, 255), 300) if titre else None
     b_petit = image_bandeau(titre, 46, (10, 10, 14, 200), 150) if titre else None
-    b_ecoute = image_bandeau("ÉCOUTEZ ÇA", 70, (214, 20, 32, 255), 130).copy()
+    b_ecoute = image_bandeau(ECOUTE.get((lang or "fr")[:2], ECOUTE["fr"]), 70, (214, 20, 32, 255), 130).copy()
     b_source = image_bandeau(source[:60], 34, (10, 10, 14, 190), 90) if source else None
     docs = docs or []
     lecteurs_doc = {}
@@ -476,7 +477,7 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
             except Exception as x:  # noqa: BLE001
                 log.warning("affichage du document %d non rendu : %s", k, str(x)[:160])
     muette = work / "short-muet.mp4"
-    impacts = rendre(plans, mots, moi, video, wh, titre, source, muette, docs)
+    impacts = rendre(plans, mots, moi, video, wh, titre, source, muette, docs, str(data.get("langue") or "fr"))
     son = work / "short-son.wav"
     bande_son(plans, moi, video, son, impacts)
     out.parent.mkdir(parents=True, exist_ok=True)
