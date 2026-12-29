@@ -151,6 +151,64 @@ def enchainer(parts: list, work) -> dict | None:
     return out
 
 
+def _chevauche(a: float, b: float, autres: list) -> bool:
+    return any(min(b, float(y["end"])) - max(a, float(y["start"])) > 0.5 for y in autres)
+
+
+def _phrases(words: list) -> list:
+    out, cur = [], []
+    for k, w in enumerate(words):
+        cur.append(w)
+        suivant = words[k + 1] if k + 1 < len(words) else None
+        if suivant is None or str(w["w"]).strip().endswith((".", "?", "!", "…", "؟")) \
+                or suivant["t0"] - w["t1"] > 0.8 or w["t1"] - cur[0]["t0"] > 8:
+            out.append({"start": float(cur[0]["t0"]), "end": float(w["t1"]), "text": " ".join(str(x["w"]) for x in cur)})
+            cur = []
+    return out
+
+
+def ouvertures_sans_doublon(ai, data: dict) -> list:
+    """RÈGLE (29/12/2026) : un extrait du Hook n'est JAMAIS rejoué dans la vidéo. Les ouvertures de la liste qui reprennent
+    un passage sont écartées ; s'il n'en reste aucune, on prend le moment le plus choc parmi ceux que la vidéo ne joue
+    pas (1 à 3, 30 s au plus). Rien de libre → pas de Hook (mieux qu'un doublon)."""
+    passages = data.get("passages") or []
+    ouvs = [o for o in (data.get("ouvertures") or [data.get("ouverture") or {}]) if o.get("end", 0) > o.get("start", 0)][:3]
+    propres = [o for o in ouvs if not _chevauche(float(o["start"]), float(o["end"]), passages)]
+    if len(propres) == len(ouvs) or propres:
+        return propres
+    ph = [p for p in _phrases(data.get("transcription") or []) if not _chevauche(p["start"], p["end"], passages)]
+    cands = []                                   # suites de phrases libres de 4 à 15 s
+    for i in range(len(ph)):
+        for j in range(i, len(ph)):
+            a, b = ph[i]["start"], ph[j]["end"]
+            if b - a > 15 or _chevauche(a, b, passages):
+                break
+            if b - a >= 4:
+                cands.append({"i": i, "j": j, "start": a, "end": b, "citation": " ".join(p["text"] for p in ph[i:j + 1])})
+    if not cands:
+        return []
+    choisis = []
+    try:
+        lignes = "\n".join(f"[{k}] {p['text']}" for k, p in enumerate(ph))
+        j = ai.json("Phrases (numérotées) d'une vidéo. Donne les moments les PLUS CHOQUANTS (injustice, chiffre terrible, "
+                    "aveu, accusation, détresse) pour ouvrir une vidéo : 1 à 3 suites de phrases, le plus fort d'abord, "
+                    "idées différentes. JSON : {\"moments\": [{\"start\": n, \"end\": n}]}\n" + lignes)
+        for m in (j.get("moments") or [])[:3]:
+            s, e = int(m["start"]), int(m["end"])
+            c = max((c for c in cands if c["i"] == s and c["j"] <= max(s, e)), key=lambda c: c["end"], default=None) \
+                or next((c for c in cands if c["i"] <= s <= c["j"]), None)
+            if c and not _chevauche(c["start"], c["end"], choisis) \
+                    and sum(x["end"] - x["start"] for x in choisis) + c["end"] - c["start"] <= 30:
+                choisis.append(c)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("choix du Hook : IA indisponible (%s)", ex)
+    if not choisis:                              # sans IA : la suite libre la plus dense en paroles
+        choisis = [max(cands, key=lambda c: len(c["citation"]))]
+    log.info("Hook : la liste reprenait un passage de la vidéo → remplacé par %s",
+             ", ".join(f"{c['start']:.0f}-{c['end']:.0f} s" for c in choisis))
+    return choisis
+
+
 def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_for=None):
     """(ouverture, extraits « écoutez ça », informations pour PLAN.md)."""
     from .assets import prepare_insert
@@ -186,7 +244,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
         return asset
     # 1 à 3 ouvertures choc (du plus fort au moins fort, choisies par le prompteur selon le contenu), enchaînées au
     # tout début, dans cet ordre ; ancienne liste (une seule « ouverture ») acceptée
-    ouvs = [o for o in (data.get("ouvertures") or [data.get("ouverture") or {}]) if o.get("end", 0) > o.get("start", 0)][:3]
+    ouvs = ouvertures_sans_doublon(ai, data)
     parts = [c for c in (clip(o["start"], o["end"], f"insert_opener{k}", f"OUVERTURE CHOC {k + 1} (commentaire)")
                          for k, o in enumerate(ouvs)) if c]
     opener = enchainer(parts, work) if len(parts) > 1 else (parts[0] if parts else None)
