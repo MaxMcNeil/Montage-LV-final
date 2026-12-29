@@ -189,10 +189,11 @@ SANS_LIVE = re.compile(r"(?i)\b(?:live|lives|maintenant|now|en\s+direct|direct|i
 def _text(d: ImageDraw.ImageDraw, text: str, box, rtl_ok: bool, center: bool = False, max_lines: int = 3) -> None:
     x0, y0, bw, bh = box
     text = text if has_rtl(text) else text.upper()
-    for size in range(160, 54, -4):
+    for size in range(160, 34, -4):
         f = _font("sans", size, True, text)
         lines = wrap(d, text, f, bw)
-        if len(lines) <= max_lines and len(lines) * size * 1.08 <= bh:
+        large = max((d.textlength(_shape(ln), font=f, **_kw(ln)) for ln in lines), default=0)   # un mot seul peut déborder
+        if len(lines) <= max_lines and len(lines) * size * 1.08 <= bh and large + 16 <= bw:
             break
     y = y0 + (bh - len(lines) * size * 1.08) / 2
     for i, ln in enumerate(lines):

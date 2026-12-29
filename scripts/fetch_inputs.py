@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 VIDEO = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".3gp", ".mts")
@@ -172,11 +173,17 @@ def from_rclone(path: str, dest: Path) -> list[Path]:
     return got
 
 
+_DEJA_REPRIS: set = set()
+
+
 def reprendre_joints(rem: str, joints: str) -> None:
     """RELANCE (option « reprendre ») : les pièces jointes du DERNIER montage réussi, rangées dans
     montage-joints-utilises/<date>-<id>, reviennent dans le dossier montage-joints. Rien à restaurer à la main."""
     if (os.environ.get("REPRENDRE_JOINTS") or "non").strip().lower() not in ("oui", "dernier", "yes", "1", "true"):
         return
+    if (rem, joints) in _DEJA_REPRIS:
+        return
+    _DEJA_REPRIS.add((rem, joints))
     r = sh(["rclone", "cat", f"{rem}:montage-joints-utilises/dernier.txt"], check=False)
     st = (r.stdout or "").strip().splitlines()[0] if (r.stdout or "").strip() else ""
     if not st:
@@ -193,6 +200,60 @@ def reprendre_joints(rem: str, joints: str) -> None:
         WARN.append(msg)
 
 
+def quand(nom: str, mtime: float = 0.0) -> str:
+    """Date d'un enregistrement : celle écrite dans son nom (20261229-0205), sinon la date du fichier."""
+    m = re.search(r"(20\d{6})[-_ ]?(\d{4,6})?", Path(nom).stem)
+    if m:
+        return m.group(1) + (m.group(2) or "").ljust(6, "0")
+    return time.strftime("%Y%m%d%H%M%S", time.gmtime(mtime)) if mtime else ""
+
+
+TRACE_CHAINE = "montage-joints-utilises/derniere-chaine.txt"   # vidéo fond vert du dernier montage en chaîne
+
+
+def mes_videos(rem: str, joints: str) -> list[str]:
+    """Tes enregistrements « moi… » présents dans montage-joints, sous la forme nom|taille."""
+    ls = sh(["rclone", "lsf", f"{rem}:{joints}", "--files-only", "-R", "--format", "ps", "--separator", "|"], check=False)
+    lignes = [x.strip() for x in (ls.stdout or "").splitlines()]
+    return [x for x in lignes if is_mine(Path(x.split("|")[0]).name) and is_video(Path(x.split("|")[0]))]
+
+
+def fond_vert(video: Path) -> bool:
+    """Vrai si l'image est envahie de vert d'incrustation (enregistrement brut, fond pas encore remplacé)."""
+    parts = []
+    for t in ("1", "5", "15"):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", t, "-i", str(video), "-frames:v", "1", "-vf", "scale=64:36",
+                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+        px = r.stdout
+        if len(px) == 64 * 36 * 3:
+            vert = sum(1 for i in range(0, len(px), 3) if px[i + 1] > 70 and px[i + 1] > 1.35 * px[i] and px[i + 1] > 1.2 * px[i + 2])
+            parts.append(vert / (64 * 36))
+    return bool(parts) and sorted(parts)[len(parts) // 2] > 0.25
+
+
+def noter_chaine(rem: str, vid: str) -> None:
+    """Retient la vidéo (fond vert déjà remplacé) du dernier montage ; vid vide = le dernier n'était pas en chaîne."""
+    if vid:
+        joints = (os.environ.get("CHAINE_JOINTS") or os.environ.get("MONTAGE_JOINTS_DRIVE") or "montage-joints").strip().strip("/")
+        r = sh(["rclone", "rcat", f"{rem}:{TRACE_CHAINE}"], check=False, input="\n".join([vid] + mes_videos(rem, joints)) + "\n")
+        if r.returncode != 0:
+            print("::warning::vidéo de la chaîne non mémorisée (Drive) : « reprendre » demandera le champ « source »")
+    else:
+        sh(["rclone", "deletefile", f"{rem}:{TRACE_CHAINE}", "-q"], check=False)
+
+
+def video_chaine(vid: str, rem: str, dest: Path) -> Path:
+    """Télécharge la vidéo de la chaîne par son identifiant Drive. Échec = arrêt : jamais un autre enregistrement à sa place."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for _ in range(3):
+        r = sh(["rclone", "backend", "copyid", f"{rem}:", vid, f"{dest}/", "--drive-acknowledge-abuse", "-q"], check=False)
+        got = [f for f in dest.iterdir() if f.is_file()]
+        if r.returncode == 0 and got:
+            return got[0]
+    die("La vidéo (fond vert déjà remplacé) de ton dernier montage n'est plus sur Google Drive (gardée 2 jours) : "
+        "rien n'est monté ni publié. Relance le fond vert, ou mets ta vidéo dans le champ « source ».")
+
+
 def joints_mine() -> str | None:
     """Nom du fichier « moi… » présent dans le dossier Drive montage-joints (None s'il n'y en a pas ou pas de Drive)."""
     joints = (os.environ.get("MONTAGE_JOINTS_DRIVE") or "montage-joints").strip().strip("/")
@@ -203,7 +264,7 @@ def joints_mine() -> str | None:
         return None
     ls = sh(["rclone", "lsf", f"{rem}:{joints}", "--files-only", "-R"], check=False)
     mine = [x.strip() for x in (ls.stdout or "").splitlines() if is_mine(Path(x.strip()).name) and is_video(Path(x.strip()))]
-    return mine[0] if mine else None
+    return max(mine, key=lambda x: quand(x)) if mine else None
 
 
 def drive_joints(dest: Path) -> list[Path]:
@@ -505,6 +566,7 @@ def chaine():
             "que RCLONE_CONFIG du dépôt fond vert. Le fichier est gardé 2 jours dans Drive, dossier chaine/.")
     main_video = vids[0]
     reprendre_joints(rem, joints)
+    noter_chaine(rem, vid)
     doc_fichiers = document_commentaire(rem, joints)
     # photos / vidéos du dossier montage-joints
     ls = sh(["rclone", "lsf", f"{rem}:{joints}", "--files-only", "-R"], check=False)
@@ -599,7 +661,36 @@ def main():
     files: list[Path] = []
     for f in ("joints-utilises.txt", "joints-liste.txt"):
         (IN / f).unlink(missing_ok=True)
-    if src:
+    # relance d'un commentaire : la vidéo DÉJÀ passée par le fond vert, jamais un enregistrement brut « moi… »
+    reprise: list[Path] = []
+    vid_chaine = ""
+    vid = ""
+    reprise_cmt = (not src and not tag and commentaire_actif()
+                   and (os.environ.get("REPRENDRE_JOINTS") or "non").strip().lower() in ("oui", "dernier", "yes", "1", "true"))
+    if src.startswith("chaine:") or reprise_cmt:
+        rem = rclone_remote()
+        if not rem:
+            die("Google Drive indisponible : la vidéo du dernier montage ne peut pas être reprise. Relance.")
+        if src:
+            vid = src.split(":", 1)[1].strip()
+        else:
+            joints = (os.environ.get("MONTAGE_JOINTS_DRIVE") or "montage-joints").strip().strip("/")
+            reprendre_joints(rem, joints)   # d'abord, pour voir TOUS tes enregistrements
+            r = sh(["rclone", "cat", f"{rem}:{TRACE_CHAINE}"], check=False)
+            trace = [x.strip() for x in (r.stdout or "").splitlines() if x.strip()]
+            vid = trace[0] if trace else ""
+            # un enregistrement ajouté DEPUIS le dernier montage (vidéo normale, sans fond vert) passe toujours devant
+            if vid and vid != "direct":
+                nouveaux = [x for x in mes_videos(rem, joints) if x not in trace[1:]]
+                if nouveaux:
+                    print(f"Nouvel enregistrement depuis le dernier montage ({nouveaux[0].split('|')[0]}) : c'est lui qui est monté")
+                    vid = "direct"
+        if vid and vid != "direct":   # « direct » : le dernier montage n'était pas en chaîne, ta vidéo « moi… » est la bonne
+            vid_chaine = vid
+            reprise = [video_chaine(vid, rem, RAW / "reprise")]
+            files += reprise
+            print(f"♻ Vidéo du dernier montage en chaîne reprise (fond vert déjà remplacé) : {reprise[0].name}")
+    if src and not src.startswith("chaine:"):
         if is_rclone_path(src):
             files += from_rclone(src, RAW)
         elif re.search(r"(drive|docs)\.google\.com", src) or re.fullmatch(r"[A-Za-z0-9_-]{25,}", src):
@@ -622,7 +713,7 @@ def main():
         out("tag", tag)
         body = release_body(tag)
         files += from_release(tag)
-    elif not src:
+    elif not src and not reprise:
         # pas de source : 1) ta vidéo « moi… » déposée dans le dossier Drive montage-joints (dépôt le plus récent, prioritaire)
         #                 2) sinon la dernière release « montage… »
         moi_drive = joints_mine()
@@ -686,7 +777,10 @@ def main():
     #   1. un fichier dont le nom commence par « moi » (moi.mp4, Moi_intro.mov…), où qu'il soit (release ou Drive) ;
     #   2. sinon la plus grosse vidéo jointe à la release (ou donnée en « source ») ;
     #   3. sinon la vidéo du premier lien Drive de la description.
-    mine = big([f for f in files if is_mine(f.name)])
+    # plusieurs « moi… » (anciens enregistrements restés dans le dossier) : LE PLUS RÉCENT, jamais le plus lourd
+    # (29/12/2026 : un enregistrement du 26 avait été monté et publié à la place de celui du jour)
+    mine = sorted(big([f for f in files if is_mine(f.name)]),
+                  key=lambda f: (f.parent == RAW, quand(f.name, f.stat().st_mtime)), reverse=True)
     direct = big([f for f in files if f.parent == RAW])   # fichiers de la release / de la source elle-même
     # mode commentaire : la vidéo commentée (dossier montage-joints, ou du nom donné par le prompteur) n'est JAMAIS
     # prise pour ta vidéo
@@ -701,13 +795,16 @@ def main():
         rest = [f for f in files if not ((RAW / "joints") in f.parents or commentee(f))]
     else:
         rest = files
-    main_video = (mine or direct or big(first_link) or big(rest) or [None])[0]
+    main_video = (reprise or mine or direct or big(first_link) or big(rest) or [None])[0]
     if main_video is None:
         die("Aucune vidéo trouvée : joins ta vidéo à la release (ou colle son lien Google Drive partagé dans la description).")
-    print(f"Ta vidéo : {main_video.name}" + (" (nom commençant par « moi »)" if mine else ""))
-    if len(mine) > 1:
-        msg = (f"{len(mine)} vidéos « moi… » trouvées ({', '.join(f.name for f in mine[:4])}) : la plus lourde est montée "
-               f"({main_video.name}), les autres sont traitées comme des extraits")
+    print(f"Ta vidéo : {main_video.name}" + (" (nom commençant par « moi »)" if main_video in mine else ""))
+    if reprise_cmt and not reprise and not vid and fond_vert(main_video):
+        die(f"Reprise : « {main_video.name} » est un enregistrement brut sur fond vert. Rien n'est monté ni publié : passe-le "
+            "par le fond vert, ou mets la bonne vidéo dans le champ « source ». (Sans « reprendre », il serait monté tel quel.)")
+    if len([f for f in mine if f != main_video]) and (reprise or len(mine) > 1):
+        msg = (f"{len(mine)} vidéos « moi… » trouvées ({', '.join(f.name for f in mine[:4])}) : la plus RÉCENTE est montée "
+               f"({main_video.name}), les anciennes sont ignorées (jamais utilisées comme extraits)")
         print(f"::warning::{msg}")
         WARN.append(msg)
     # ta vidéo venue du dossier montage-joints : JAMAIS retirée de ton Drive (seuls les extraits utilisés le sont)
@@ -719,8 +816,17 @@ def main():
         lst_used.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
         print(f"« {main_video.name} » vient de montage-joints : il y restera (pas retiré après le montage)")
     n = 0
+    # les autres « moi… » sont tes anciens enregistrements : ni extraits, ni retirés de ton Drive
+    anciens = [f for f in files if is_mine(f.name) and f != main_video]
+    if anciens and lst_used.exists():
+        hors = {str(f.relative_to(jdir)) for f in anciens if jdir in f.parents}
+        keep = [x for x in lst_used.read_text(encoding="utf-8").splitlines() if x.strip() and x.strip() not in hors]
+        lst_used.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    # ce que « reprendre » devra remonter la prochaine fois (source choisie à la main = on ne devine pas : rien de noté)
+    if rem_trace := rclone_remote():
+        noter_chaine(rem_trace, vid_chaine if reprise else "direct" if commentaire_actif() and main_video in mine else "")
     for f in files:
-        if f == main_video or not f.exists():
+        if f == main_video or is_mine(f.name) or not f.exists():
             continue
         if f.suffix.lower() in VIDEO + IMAGE:
             n += 1
