@@ -318,7 +318,7 @@ def _entete(sc: Scene, doc: dict, page_n: int, etiquette: str) -> np.ndarray:
     f2 = _font(fs, True, info)
     d0 = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
     w1 = d0.textlength(_shape(etiquette), font=f1, **_kw(etiquette))
-    w2 = min(sc.W * 0.88 - w1 - fs * 3, d0.textlength(_shape(info), font=f2, **_kw(info)))
+    w2 = min(getattr(sc, "entete_max", sc.W * 0.88) - w1 - fs * 3, d0.textlength(_shape(info), font=f2, **_kw(info)))
     while w2 < d0.textlength(_shape(info), font=f2, **_kw(info)) and len(info) > 12:
         info = info[:-4].rstrip() + "…"
     h = int(fs * 1.9)
@@ -413,11 +413,17 @@ def rendre_evenement(ev: dict, page: Page, sc: Scene, doc: dict, out: Path, idx:
     bx0, by0 = min(x[0] for x in xs), min(x[1] for x in xs)
     bx1, by1 = max(x[2] for x in xs), max(x[3] for x in xs)
     s_page = min(vw / page.w, vh / page.h) * 0.94                  # page entière
+    plein = bool(getattr(sc, "plein", False))                      # Short : la page remplit tout de suite la largeur
+    if plein:
+        s_page = max(vw / page.w, min(vh / page.h, 1.35 * vw / page.w))
     bw_, bh_ = (bx1 - bx0) * 1.16, (by1 - by0) * 1.5 + page.h * 0.02
     s_zoom = min(vw / max(1, bw_), vh / max(1, bh_))
     s_zoom = max(s_page * 1.15, min(s_zoom, s_page * 5.0))
     cz = ((bx0 + bx1) / 2, (by0 + by1) / 2)
     cp = (page.w / 2, page.h / 2)
+    if plein:                                                       # commence sur la partie de la page où est le passage
+        demi_h = vh / (2 * s_page)
+        cp = (page.w / 2, min(max(cz[1], demi_h), page.h - demi_h) if page.h > 2 * demi_h else page.h / 2)
     # LISIBILITÉ (téléphone, malvoyants) : le texte du document doit être GROS à l'écran. Si le passage entier ne tient pas
     # à cette taille (lignes longues, surtout en vertical), la caméra zoome quand même et SUIT le feutre, comme l'œil qui lit.
     lh = float(np.median([page.px(l["b"])[3] - page.px(l["b"])[1] for l in lignes])) or page.h * 0.015
@@ -477,6 +483,9 @@ def rendre_evenement(ev: dict, page: Page, sc: Scene, doc: dict, out: Path, idx:
                 cible = tuple(suivi[0])
             cx = cp[0] + (cible[0] - cp[0]) * z
             cy = cp[1] + (cible[1] - cp[1]) * z
+            if plein:                                               # jamais de vide au-dessus ni au-dessous de la page
+                h_, b_ = oy / s, (sc.bande[1] + sc.bande[3] - oy) / s
+                cy = min(max(cy, h_), page.h - b_) if page.h > h_ + b_ else page.h / 2
             ang = 0.0
             dx = dy = 0.0
             if style == 0:          # feuille posée : légère rotation qui se pose

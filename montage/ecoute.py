@@ -151,7 +151,7 @@ class Ecoute:
             return out
 
 
-def build(ctx, pieces: list, dur: float, out: Path) -> Path | None:
+def build(ctx, pieces: list, dur: float, out: Path, flou: bool = True) -> Path | None:
     """Enchaîne les moments (en avant, ralentis, fondus) en une vidéo d'au moins `dur` s, cadrée comme toi."""
     if not pieces:
         return None
@@ -170,7 +170,7 @@ def build(ctx, pieces: list, dur: float, out: Path) -> Path | None:
         cur, acc = f"x{k}", acc + lens[k] - x
     filt.append(f"[{cur}]tpad=stop_mode=clone:stop_duration={max(0.0, dur - acc) + 1:.3f},"
                 f"trim=duration={dur:.3f},format=yuv420p,setpts=PTS-STARTPTS[full]")
-    if dur >= RACK_MIN:
+    if flou and dur >= RACK_MIN:
         # MISE AU POINT sur l'extrait : après ton premier moment (net), ton cadre passe doucement en flou léger et un peu
         # plus sombre (le regard va sur la vidéo), puis redevient net juste avant de revenir sur toi.
         t0 = min(RACK_AT, lens[0] - 0.3)

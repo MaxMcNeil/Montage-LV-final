@@ -98,12 +98,18 @@ def run(cmd: list, timeout: float | None = None, check: bool = True, quiet: bool
 def probe(path) -> dict:
     """Durée, taille, fps, rotation, présence audio."""
     r = run(["ffprobe", "-v", "error", "-show_entries",
-             "format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_tags=rotate:stream_side_data=rotation",
+             "format=duration:stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate:stream_tags=rotate:stream_side_data=rotation",
              "-of", "json", path])
     j = json.loads(r.stdout or "{}")
     v = next((s for s in j.get("streams", []) if s.get("codec_type") == "video"), {})
     a = any(s.get("codec_type") == "audio" for s in j.get("streams", []))
     w, h = int(v.get("width") or 0), int(v.get("height") or 0)
+    try:                      # pixels non carrés (vieille TV, certains exports) : largeur RÉELLEMENT affichée, jamais d'image écrasée
+        a_, b_ = (int(x) for x in str(v.get("sample_aspect_ratio") or "1:1").split(":"))
+        if a_ > 0 and b_ > 0 and abs(a_ / b_ - 1) > 0.02:
+            w = int(round(w * a_ / b_ / 2)) * 2
+    except ValueError:
+        pass
     rot = 0
     try:
         rot = int((v.get("tags") or {}).get("rotate") or 0)
