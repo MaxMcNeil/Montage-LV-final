@@ -495,6 +495,12 @@ def _dims(asset: dict) -> tuple[int, int]:
     return asset["_wh"]
 
 
+def cadre_v() -> dict:
+    """Cadrage de la vidéo commentée dans la version verticale ({} = mise en page habituelle)."""
+    from .commentaire import CADRE_V
+    return CADRE_V
+
+
 OPENER_NOTES: list = []   # comment l'ouverture choc a été habillée (PLAN.md)
 INSERT_NOTES: list = []   # extraits du milieu qui n'ont pas pu être encadrés (PLAN.md)
 
@@ -535,6 +541,8 @@ def _opener_framed(seg, ctx: Ctx, out: Path, pa: Path, pb: Path, mode: str, open
             vw, vh = contenir(pw, ph, *_dims(ins))
         elif ctx.o == "h":   # extrait entier visible (aucune partie coupée), centré dans la zone média
             vw, vh = pw // 2 * 2, int(pw * H / W) // 2 * 2
+        elif ins.get("_com") and cadre_v():
+            vw, vh = cadre_v()["vw"], cadre_v()["vh"]
         elif ins.get("_com") and _dims(ins)[1] > _dims(ins)[0] * 1.15:
             # vertical, vidéo COMMENTÉE verticale : entière (jamais recadrée), comme son cadre « en pause »
             from .commentaire import contenir
@@ -563,8 +571,11 @@ def _opener_framed(seg, ctx: Ctx, out: Path, pa: Path, pb: Path, mode: str, open
             g.add(f"[bg][{ims['u']}:v]overlay=x={cx - P}:y={cy - P}:shortest=1[b1]")
             g.add(f"[b1][card]overlay=x={cx}:y={cy}:shortest=1[b2]")
             g.add(f"[b2][{ims['o']}:v]overlay=x={cx}:y={cy}:shortest=1[b3]")
-        g.add(f"[cl]scale={vw}:{vh}:force_original_aspect_ratio=increase:flags=bicubic,crop={vw}:{vh},setsar=1,"
-              f"format=yuva420p[clv]")
+        cv_ = cadre_v() if (ctx.o == "v" and ins.get("_com")) else None
+        r_ = cv_["r"] if cv_ else 1        # l'extrait préparé peut avoir un fond flouté autour : on ne garde que la vidéo
+        coupe = (f"crop='trunc(min(iw,ih*{r_:.5f})/2)*2':'trunc(min(ih,iw/{r_:.5f})/2)*2',scale={cv_['nw']}:{cv_['nh']}:flags=bicubic,crop={vw}:{vh}:{cv_['x']}:{cv_['y']}" if cv_ else
+                 f"scale={vw}:{vh}:force_original_aspect_ratio=increase:flags=bicubic,crop={vw}:{vh}")
+        g.add(f"[cl]{coupe},setsar=1,format=yuva420p[clv]")
         g.add(f"[{ims['vm']}:v]format=gray,scale={vw}:{vh}[vmk]")
         g.add("[clv][vmk]alphamerge[clr]")
         g.add(f"[b3][{ims['vu']}:v]overlay=x={vx - P}:y={vy - P}:shortest=1[b4]")

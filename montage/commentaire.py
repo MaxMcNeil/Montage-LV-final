@@ -308,6 +308,12 @@ def mise_en_page(orient: str, verticale: bool = False) -> None:
         C.GEOM["h"].update({k: dict(v) for k, v in (GEOM_HV if verticale else GEOM_H).items()})
 
 
+# Version VERTICALE : bord à bord (toi en haut, la vidéo commentée en bas), comme un écran partagé TikTok
+GEOM_V = {"left": {"card": (12, 12, 1056, 940), "panel": (12, 964, 1056, 944)},
+          "right": {"card": (12, 12, 1056, 940), "panel": (12, 964, 1056, 944)}}
+CADRE_V: dict = {}          # cadrage choisi pour la vidéo commentée dans la version verticale (rempli par vers_vertical)
+
+
 def contenir(pw: int, ph: int, cw_: int, ch_: int) -> tuple:
     """Vidéo VERTICALE dans un montage horizontal : la plus grande taille qui tient dans la zone, sans rien couper."""
     vh = ph
@@ -323,7 +329,9 @@ def zone_video(orient: str, clip_wh: tuple, side: str = "left") -> tuple:
     W, H = (1920, 1080) if orient == "h" else (1080, 1920)
     pw, ph = C.GEOM[orient][side]["panel"][2:]
     cw_, ch_ = clip_wh if clip_wh and clip_wh[0] and clip_wh[1] else (16, 9)
-    if ch_ > cw_ * 1.15:      # vidéo commentée VERTICALE : entière, la plus grande possible (montage h OU v)
+    if orient == "v" and CADRE_V:
+        vw, vh = CADRE_V["vw"], CADRE_V["vh"]
+    elif ch_ > cw_ * 1.15:      # vidéo commentée VERTICALE : entière, la plus grande possible (montage h OU v)
         vw, vh = contenir(pw, ph, cw_, ch_)
     elif orient == "h":
         vw, vh = pw // 2 * 2, int(pw * H / W) // 2 * 2
@@ -354,7 +362,11 @@ def panneau_pause(x_path: str, passage: dict, video_label: str, orient: str, wor
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", x_path, "-frames:v", "1", str(img_p)],
                    check=True, timeout=120)
     from .panels import _cover
-    ph_img = _cover(Image.open(img_p), vw, vh, 0.5)
+    if orient == "v" and CADRE_V:
+        c = CADRE_V
+        ph_img = Image.open(img_p).convert("RGB").resize((c["nw"], c["nh"]), Image.LANCZOS).crop((c["x"], c["y"], c["x"] + vw, c["y"] + vh))
+    else:
+        ph_img = _cover(Image.open(img_p), vw, vh, 0.5)
     ph_img = ImageEnhance.Brightness(ph_img).enhance(0.78)
     photo = d / f"pause_photo_{n}.png"
     ph_img.save(photo)
@@ -430,7 +442,27 @@ def vers_vertical(segs: list, x_c: dict, work: Path):
     """Version VERTICALE d'un montage commentaire horizontal : la vidéo commentée en pause (cadres précalculés à la
     taille de la mise en page horizontale) est refaite à la taille de la zone verticale, au même endroit du montage.
     Renvoie une fonction qui remet les cadres horizontaux (le montage horizontal reste exactement le même)."""
+    from . import config as C
     from .render import _dims
+    from .util import probe
+    geom0 = {k: dict(v) for k, v in C.GEOM["v"].items()}
+    CADRE_V.clear()
+    try:
+        from . import cadrage
+        from .short_com import deja_sous_titree
+        i_ = probe(x_c["path"])
+        C.GEOM["v"].update({k: dict(v) for k, v in GEOM_V.items()})
+        if i_["w"] and i_["h"] and not deja_sous_titree(x_c["path"]):      # sous-titres incrustés par le prompteur : rien de coupé
+            vis = cadrage.visages(x_c["path"], n=24)
+            if vis or i_["w"] > i_["h"] * 1.15:                              # vidéo verticale sans visage : entière, comme avant
+                CADRE_V.update(cadrage.fenetre(i_["w"], i_["h"], *GEOM_V["left"]["panel"][2:], vis, 800), r=i_["w"] / i_["h"])
+                # aucun vide : la hauteur que la vidéo ne prend pas te revient
+                h_ = CADRE_V["vh"]
+                for k in ("left", "right"):
+                    C.GEOM["v"][k] = {"card": (12, 12, 1056, 1884 - h_), "panel": (12, 1908 - h_, 1056, h_)}
+    except Exception as e:  # noqa: BLE001 - jamais bloquant : ancienne mise en page
+        log.warning("cadrage vertical : ancienne mise en page (%s)", str(e)[:120])
+        CADRE_V.clear()
     vl = x_c.get("label") or Path(str(x_c.get("name") or "")).stem.replace("_", " ")
     wv = work / "vertical_commentaire"
     com = [s for s in segs if s.kind == "insert" and s.insert.get("commentaire")]
@@ -461,6 +493,8 @@ def vers_vertical(segs: list, x_c: dict, work: Path):
                 s.panel["v"]["asset"] = nouveau[id(o_)]
 
     def restore():
+        C.GEOM["v"].update(geom0)
+        CADRE_V.clear()
         for a, old in avant:
             a["_pause_panel"] = old
         for s, o_ in remis:

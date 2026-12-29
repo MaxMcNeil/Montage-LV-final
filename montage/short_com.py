@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from . import cadrage
 from . import config as C
 
 log = logging.getLogger("montage.short")
@@ -184,7 +185,7 @@ def _lignes(d, mots: list, police, largeur: int) -> list:
     return lignes + ([cur] if cur else [])
 
 
-def image_sous_titre(mots: list, actif: int, rtl: bool, extrait: bool) -> np.ndarray:
+def image_sous_titre(mots: list, actif: int, rtl: bool, extrait: bool, lignes: int = 2) -> np.ndarray:
     """Bandeau RGBA : le mot en cours sur fond jaune (rouge pendant un extrait), les autres blancs cerclés de noir."""
     im = Image.new("RGBA", (W, 420), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
@@ -193,7 +194,7 @@ def image_sous_titre(mots: list, actif: int, rtl: bool, extrait: bool) -> np.nda
     while True:
         f = _police(taille, " ".join(txt))
         lg = _lignes(d, txt, f, W - 324)
-        if (len(lg) <= 2 and all(d.textlength(t, font=f) <= W - 324 for t in txt)) or taille <= 54:
+        if (len(lg) <= lignes and all(d.textlength(t, font=f) <= W - 324 for t in txt)) or taille <= 54:
             break
         taille -= 8
     pas = int(taille * 1.32)
@@ -378,11 +379,8 @@ def tete_a_l_ecran(v: tuple, dims: tuple) -> tuple:
     sw, sh = dims
     if not sw or not sh:
         return 290, 800
-    if sw > sh * 1.2:
-        ys = [330 + y * 1440 for y in v[2:4]]
-    else:
-        nh = sh * max(W / sw, H / sh)
-        ys = [y * nh - (nh - H) / 2 for y in v[2:4]]
+    nh = sh * max(W / sw, H / sh)
+    ys = [y * nh - (nh - H) / 2 for y in v[2:4]]
     ancre = H * 0.36
     return tuple(min(y, ancre + 1.15 * (y - ancre)) if k == 0 else max(y, ancre + 1.15 * (y - ancre)) for k, y in enumerate(ys))
 
@@ -395,8 +393,16 @@ def place_titre(tete: tuple, haut: int) -> tuple:
     return y, min(haut, BAS_TITRE - y)
 
 
+TETE_MAX = 1150                    # au-delà, ton visage « déborde » de l'écran (tu es filmé en large ET de près)
+
+
+def tete_geante(v: tuple, dims: tuple) -> bool:
+    sw, sh = dims
+    return bool(sw and sh) and (v[3] - v[2]) * sh * max(W / sw, H / sh) > TETE_MAX
+
+
 def cadre_moi(path, p: dict, dims: tuple, dernier: list) -> str:
-    """Filtre ffmpeg qui met TON VISAGE au milieu du 9:16 (tu peux être filmé en large, ou décentré)."""
+    """Filtre ffmpeg qui met TON VISAGE au milieu du 9:16 (filmé en large ou décentré), plein écran, sans déformer."""
     sw, sh = dims
     if not sw or not sh:
         return f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
@@ -404,16 +410,58 @@ def cadre_moi(path, p: dict, dims: tuple, dernier: list) -> str:
     if v:
         dernier[0] = v
     cx = dernier[0][0]
-    if sw > sh * 1.2:      # filmé en large : plein 9:16 = visage géant. Toi dans une grande fenêtre, fond flouté autour
-        hf = 1440
-        nw = int(round(sw * hf / sh / 2)) * 2
-        x = int(min(max(0, cx * nw - W / 2), max(0, nw - W)))
-        return (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,boxblur=10:2,"
-                f"scale={W}:{H},eq=brightness=-0.20[bg];[y]scale={nw}:{hf},crop={W}:{hf}:{x}:0[fg];[bg][fg]overlay=0:330")
+    if tete_geante(dernier[0], dims):   # la plus grande fenêtre où ta tête tient, sur fond flouté
+        hf = int(max(960, min(H, TETE_MAX / (dernier[0][3] - dernier[0][2]))) / 2) * 2
+        return _sur_fond(panneau_moi(dims, dernier[0], hf), (H - hf) // 3)
     k = max(W / sw, H / sh)
     nw, nh = int(round(sw * k / 2)) * 2, int(round(sh * k / 2)) * 2
     x = int(min(max(0, cx * nw - W / 2), nw - W))
     return f"scale={nw}:{nh},crop={W}:{H}:{x}:{(nh - H) // 2}"
+
+
+def panneau_moi(dims: tuple, v: tuple, ph: int) -> str:
+    """Toi dans la moitié basse de l'écran partagé (toute la largeur) : tête entière, un peu d'air au-dessus, jamais déformé."""
+    sw, sh = dims if dims[0] and dims[1] else (W, H)
+    k = max(W / sw, ph / sh)
+    nw, nh = max(W, int(round(sw * k / 2)) * 2), max(ph, int(round(sh * k / 2)) * 2)
+    x = int(min(max(0, v[0] * nw - W / 2), nw - W))
+    tete = (v[3] - v[2]) * nh
+    air = max(40.0, min(120.0, (ph - tete) * 0.45))
+    y = int(min(max(0, v[2] * nh - air), nh - ph))
+    return f"scale={nw}:{nh}:flags=bicubic,crop={W}:{ph}:{x}:{y},setsar=1"
+
+
+def moi_ecoute(moi: Path, pauses: list, duree: float, filtre: str, ph: int, dur: float, work: Path, k: int):
+    """Toi qui ÉCOUTES l'extrait, bouche fermée (ecoute.py) ; sinon une image fixe prise dans une de tes pauses."""
+    from types import SimpleNamespace
+    ctx = SimpleNamespace(src=Path(moi).resolve(), info={"duration": duree}, work=work, decor=None, full_chain=lambda z=1.0: filtre)
+    t = None
+    try:
+        from .ecoute import Ecoute, best_frame, build
+        e = Ecoute(ctx.src, work)
+        c = build(ctx, e.pick(dur, 0.0), dur, work / f"ecoute-{k}.mp4", flou=False)      # Short : tu restes net
+        if c:
+            return _lire(c, 0.0, int(dur * FPS) + 2, f"scale={W}:{ph}", W, ph)
+        t = best_frame(e.data(), 0.0)
+    except Exception as x:  # noqa: BLE001 - jamais bloquant
+        log.warning("toi qui écoutes : image fixe (%s)", str(x)[:100])
+    if t is None:
+        a, b = max(pauses, key=lambda p: p[1] - p[0]) if pauses else (0.2, 0.4)
+        t = (a + b) / 2
+    im = np.array(next(_lire(moi, max(0.0, t), 1, filtre, W, ph)))
+    return iter(lambda: im, None)
+
+
+def doux(img: np.ndarray, z: float, ay: float = 0.45) -> np.ndarray:
+    """Zoom lent d'un panneau (taille inchangée)."""
+    import cv2
+    h, w = img.shape[:2]
+    return cv2.warpAffine(img, np.float32([[z, 0, w / 2 * (1 - z)], [0, z, h * ay * (1 - z)]]), (w, h), flags=cv2.INTER_LINEAR)
+
+
+def zone_textes(menton: int, coupe: int, haut: int) -> int:
+    """y du bloc de textes à cheval sur la coupure de l'écran partagé, sous le menton de la vidéo si possible."""
+    return int(min(max(menton + 8, coupe - haut + 30), coupe - haut + 170)) if menton else coupe - haut + 60
 
 
 # ------------------------------------------------------------------ rendu
@@ -428,35 +476,36 @@ def ecran_noir(path, duree: float, src_w: int, src_h: int) -> bool:
     return float(np.mean(lum)) < 25
 
 
-def fond_sans_visage(video: Path, wh: tuple, a: float, n: int, dv: float):
-    """À la place de ta caméra : la vidéo commentée SANS son, dans une fenêtre sur fond flouté (jamais plein écran)."""
-    vw, vh = wh
-    fw = 960
-    fh = int(round(fw * vh / vw / 2)) * 2 if vw else 540
-    if fh > 1000:                       # vidéo verticale : fenêtre plus étroite, au-dessus des sous-titres
-        fh = 1000
-        fw = int(round(fh * vw / vh / 2)) * 2
-    vf = (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,"
-          f"boxblur=10:2,scale={W}:{H},eq=brightness=-0.28[bg];[y]scale={fw}:{fh},pad={fw + 8}:{fh + 8}:4:4:white[fg];"
-          f"[bg][fg]overlay=(W-w)/2:{590 if fh <= 560 else 430}")
+Y_NOIR, H_NOIR = 0, 1400            # sans visage : fenêtre de la vidéo / du document (toute la largeur)
+
+
+def _sur_fond(vf: str, y0: int) -> str:
+    return (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,"
+            f"boxblur=10:2,scale={W}:{H},eq=brightness=-0.24[bg];[y]{vf}[fg];[bg][fg]overlay=0:{y0}")
+
+
+def fond_sans_visage(video: Path, wh: tuple, a: float, n: int, dv: float, vis: tuple | None = None):
+    """À la place de ta caméra : la vidéo commentée SANS son, toute la largeur et cadrée sur les visages (jamais plein écran)."""
+    f = cadrage.fenetre(*wh, W, H_NOIR, vis, 1100)
     a = a % max(0.5, dv - n / FPS - 0.2) if dv > n / FPS + 0.7 else 0.0
-    return _lire(video, a, n, vf, W, H)
+    return _lire(video, a, n, _sur_fond(cadrage.filtre(f), Y_NOIR + (H_NOIR - f["vh"]) // 2), W, H)
 
 
 def fond_document(page: Path, n: int):
-    """Sans visage et sans vidéo (PDF / photo) : la page entre deux citations, sur fond flouté, avec un lent zoom."""
+    """Sans visage et sans vidéo (PDF / photo) : la page entre deux citations, toute la largeur, lent défilement."""
     from PIL import ImageEnhance, ImageFilter
     with Image.open(page) as im:
         im = im.convert("RGB")
         k = max(W / im.width, H / im.height)
         bg = im.resize((int(im.width * k) + 1, int(im.height * k) + 1)).crop((0, 0, W, H)).filter(ImageFilter.GaussianBlur(28))
-        bg = ImageEnhance.Brightness(bg).enhance(0.4)
-        k = min(960 / im.width, 560 / im.height)
-        fg = im.resize((max(2, int(im.width * k)), max(2, int(im.height * k))), Image.LANCZOS)
-        bg.paste(fg, ((W - fg.width) // 2, 590 + (560 - fg.height) // 2))
-    a = np.asarray(bg)
-    for _ in range(n):
-        yield a
+        bg = np.array(ImageEnhance.Brightness(bg).enhance(0.4))
+        fg = np.array(im.resize((W, max(2, int(im.height * W / im.width))), Image.LANCZOS))
+    h = min(H_NOIR, fg.shape[0])
+    y0 = Y_NOIR + (H_NOIR - h) // 2
+    for i in range(n):
+        d = int(min(fg.shape[0] - h, i * 1.2))
+        bg[y0:y0 + h] = fg[d:d + h]
+        yield bg
 
 
 def calque_drapeaux(codes: list) -> np.ndarray | None:
@@ -491,7 +540,8 @@ def probe_duree(path) -> float:
 
 def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tuple, titre: str, source: str,
            sortie_muette: Path, docs: list | None = None, lang: str = "fr",
-           noir: bool = False, pages: list | None = None, drapeaux: list | None = None) -> list:
+           noir: bool = False, pages: list | None = None, drapeaux: list | None = None,
+           pauses: list | None = None) -> list:
     """Écrit la vidéo (sans son). docs : [(t0, t1, clip_document)]. Renvoie les instants des transitions (pour le son)."""
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
                             "-i", "-", "-c:v", "libx264", "-preset", os.environ.get("X264_PRESET", "veryfast"), "-crf", "19",
@@ -502,11 +552,17 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     bandeaux: dict = {}
 
     def bandeau_titre(gros: bool) -> tuple:
-        y, h = place_titre((590, 1100) if noir else tete_a_l_ecran(dernier[0], dims), 290 if gros else 120)
+        if duo:                       # au-dessus du sous-titre, sur la coupure
+            y, h = zone_textes(partage["menton"], partage["vh"], 216) - (100 if gros else 40), 160 if gros else 100
+        else:
+            y, h = place_titre((Y_NOIR, 1000) if noir else tete_a_l_ecran(dernier[0], dims), 290 if gros else 120)
         if (gros, h) not in bandeaux:                              # fond plein rouge (accroche), puis contour (rappel)
             bandeaux[(gros, h)] = image_bandeau(titre, 100, (214, 20, 32, 255), h) if gros else image_bandeau(titre, 50, (10, 10, 14, 200), h)
         return bandeaux[(gros, h)], y
     b_ecoute = image_bandeau(ECOUTE.get((lang or "fr")[:2], ECOUTE["fr"]), 70, (214, 20, 32, 255), 130).copy()
+    b_coin = np.roll(image_bandeau(ECOUTE.get((lang or "fr")[:2], ECOUTE["fr"]), 46, (214, 20, 32, 255), 74), 0, axis=1)
+    xs = np.flatnonzero(b_coin[:, :, 3].any(0))
+    b_coin = np.roll(b_coin, 40 - int(xs[0]), axis=1) if len(xs) else b_coin          # en haut à gauche, à côté du visage
     b_source = image_bandeau(source[:60], 34, (10, 10, 14, 190), 90) if source else None
     docs = docs or []
     lecteurs_doc = {}
@@ -523,6 +579,29 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     from .util import probe
     info_m = probe(moi)
     dims, dernier = (info_m["w"], info_m["h"]), [(0.5, 0.36, 0.12, 0.42)]
+    duree_m = float(info_m["duration"])
+    # ÉCRAN PARTAGÉ pendant un extrait : la vidéo commentée en haut, toi qui écoutes en bas, bord à bord, sans aucun vide.
+    # La hauteur de chacun dépend du contenu : visage serré → moitié / moitié ; plan large, plusieurs personnes ou texte →
+    # la vidéo garde ce qu'il faut de largeur et tu prends le reste.
+    partage, ecoute, vis_v = None, None, None
+    if video:
+        clips = [q for q in plans if q["type"] == "clip"]
+        vis_v = cadrage.visages(video, min(q["a"] for q in clips), max(q["b"] for q in clips)) if clips else cadrage.visages(video)
+        # vidéo verticale : partagée aussi dès qu'on y voit quelqu'un (ta présence = contenu transformé) ; sinon plein écran
+        if not noir and (not vertical_v or (vis_v and not st)):
+            partage = cadrage.fenetre(vw, vh, W, 960, vis_v, 800) if not st else \
+                cadrage.fenetre(vw, vh, W, max(400, int(round(W * vh / vw / 2)) * 2), None)      # sous-titrée : rien de coupé
+            v0 = next((v for v in (visage(moi, duree_m * x, *dims) for x in (0.2, 0.4, 0.6, 0.8)) if v), None)
+            if v0:
+                dernier[0] = v0
+            log.info("écran partagé : vidéo %d px de haut, toi %d px (visages dans la vidéo : %s)", partage["vh"], H - partage["vh"],
+                     "oui" if vis_v else "non")
+    # filmé en large et de près : plein écran, ton visage serait géant → écran partagé aussi quand tu parles (vidéo en pause en haut)
+    duo = partage is not None and tete_geante(dernier[0], dims)
+    if duo:
+        log.info("visage trop près pour le plein écran : écran partagé pendant toute la vidéo")
+    hdoc = (docs[0][3] if docs and len(docs[0]) > 3 else 0)
+    n_ec, pause_v = 0, None
     for ip, p in enumerate(plans):
         nouveau = ip == 0 or plans[ip - 1]["type"] != p["type"] or p.get("role") == "ouverture"
         # beaucoup de petites coupes (pauses retirées) : cadrage et fond ne changent qu'après ≥ 1,8 s, jamais de clignotement
@@ -541,18 +620,23 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
         else:
             genre = None
         if p["type"] == "moi" and noir and video:
-            flux = fond_sans_visage(video, video_wh, curseur, p["n"], dv)
+            flux = fond_sans_visage(video, video_wh, curseur, p["n"], dv, vis_v)
             fin_plan = ip + 1 >= len(plans) or plans[ip + 1]["type"] != "moi" or plans[ip + 1]["t"] - t_cadre >= 1.8
             curseur += p["n"] / FPS + (7.0 if fin_plan else 0.0)   # jamais deux fois le même moment d'affilée
         elif p["type"] == "moi" and noir and pages:
             k_page += 1 if change else 0
             flux = fond_document(pages[(k_page - 1) % len(pages)], p["n"])
+        elif p["type"] == "moi" and duo:
+            flux = _lire(moi, p["a"], p["n"], panneau_moi(dims, dernier[0], H - partage["vh"]), W, H - partage["vh"])
+            if change or pause_v is None:
+                q = next((q for q in plans[ip:] if q["type"] == "clip"), None) or next(q for q in reversed(plans) if q["type"] == "clip")
+                pause_v = np.array(next(_lire(video, q["a"] + 0.6, 1, cadrage.filtre(partage), W, partage["vh"])))
         elif p["type"] == "moi":
             if change or not filtre_moi:
                 filtre_moi = cadre_moi(moi, p, dims, dernier)
             flux = _lire(moi, p["a"], p["n"], filtre_moi, W, H)
         else:
-            if vertical_v:
+            if vertical_v and partage is None and not (noir and vis_v and not st):
                 # sous-titrée : aucun rognage (le bandeau du haut reste entier)
                 vf = (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,boxblur=10:2,"
                       f"scale={W}:{H},eq=brightness=-0.22[bg];[y]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
@@ -560,13 +644,31 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                       f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}")
                 flux = _lire(video, p["a"], p["n"], vf, W, H)
             else:
-                fh = int(round(W * vh / vw / 2)) * 2 if vw else 608
-                y0 = 290
-                vf = (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,"
-                      f"boxblur=8:2,scale={W}:{H},eq=brightness=-0.22[bg];[y]scale={W}:{fh}[fg];[bg][fg]overlay=0:{y0}")
-                flux = _lire(video, p["a"], p["n"], vf, W, H)
+                if noir:
+                    f_ = cadrage.fenetre(vw, vh, W, H_NOIR, vis_v, 1100) if not st else cadrage.fenetre(vw, vh, W, int(round(W * vh / vw / 2)) * 2, None)
+                    flux = _lire(video, p["a"], p["n"], _sur_fond(cadrage.filtre(f_), Y_NOIR + (H_NOIR - f_["vh"]) // 2), W, H)
+                else:
+                    flux = _lire(video, p["a"], p["n"], cadrage.filtre(partage), W, partage["vh"])
+                    if nouveau or ecoute is None:
+                        t_ec = p["t"]
+                        fin_ec = next((q["t"] for q in plans[ip:] if q["type"] == "moi"), total)
+                        hb = H - partage["vh"]
+                        n_ec += 1
+                        ecoute = moi_ecoute(moi, pauses or [], duree_m, panneau_moi(dims, dernier[0], hb), hb, fin_ec - t_ec + 0.5,
+                                            sortie_muette.parent, n_ec)
+        bas = None
+        if hdoc and p["type"] == "moi" and not noir and any(d[0] < p["t"] + p["n"] / FPS and d[1] > p["t"] for d in docs):
+            # document en haut, toi qui le lis en bas (mêmes images que ton plan, donc lèvres synchro)
+            bas = _lire(moi, p["a"], p["n"], panneau_moi(dims, dernier[0], H - hdoc), W, H - hdoc)
+        split = p["type"] == "clip" and partage is not None and not noir
         for k, src in enumerate(flux):
             t = p["t"] + k / FPS
+            moi_bas = next(bas, None) if bas is not None else None
+            if duo and p["type"] == "moi":
+                src = np.vstack([doux(pause_v, 1.0 + 0.04 * min(1.0, (t - t_cadre) / 4)), src])
+            if split:
+                av = min(1.0, (t - t_ec) / max(0.5, fin_ec - t_ec))
+                src = np.vstack([doux(src, 1.0 if st else 1.0 + 0.05 * av), doux(next(ecoute, src[:1]), 1.0 + 0.03 * av, 0.2)])
             zoom = ZOOMS[k_zoom % len(ZOOMS)] + 0.03 * min(1.0, (t - t_cadre) / max(0.5, suite - t_cadre)) if p["type"] == "moi" else 1.0 + 0.05 * k / max(1, p["n"])
             secousse = 0.0
             while gi + 1 < len(grp) and grp[gi + 1][0]["t0"] <= t + 0.02:
@@ -574,8 +676,9 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
             g = grp[gi] if grp else None
             if g and p["type"] == "moi" and 0 <= t - g[0]["t0"] < 0.2 and g[-1]["w"].endswith(("!", "?")):
                 secousse = 14 * (1 - (t - g[0]["t0"]) / 0.2)
+            zoom = 1.0 if duo else zoom
             img = cadrer(src, zoom, dx=secousse * np.sin(image_n * 2.4), dy=secousse * np.cos(image_n * 1.7)) \
-                if p["type"] == "moi" or (vertical_v and not st) else src.copy()
+                if p["type"] == "moi" or (vertical_v and not st and partage is None) else src.copy()
             doc = next((d for d in docs if d[0] <= t < d[1]), None)
             if doc:
                 if doc[2] not in lecteurs_doc:
@@ -583,17 +686,40 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                     lecteurs_doc[doc[2]] = _lire(doc[2], 0.0, n_d, f"scale={W}:{H}", W, H)
                     impacts.append(doc[0])
                 img = next(lecteurs_doc[doc[2]], img).copy()
+                if moi_bas is not None:
+                    img[hdoc:] = moi_bas
                 img = transition(img, "zoom", int(round((t - doc[0]) * FPS)))
             elif genre:
                 img = transition(img, genre, k)
             if img is src or not img.flags.writeable:
                 img = img.copy()
             if not doc:                                            # le document affiche déjà son propre texte
-                if p["type"] == "clip" and titre and t < 2.8 and not st:
+                y_st = CAP_Y - 210
+                if duo and p["type"] == "moi":
+                    y_st = zone_textes(partage["menton"], partage["vh"], 216) + 216 - 75 - 210
+                if split:
+                    # à cheval sur la coupure : source (ou titre d'accroche au début) puis sous-titre ; « écoutez ça » en haut à gauche
+                    ouvre = bool(titre) and t < 2.8
+                    haut = (170 if ouvre else 66) + (0 if st else 150)
+                    y_t = zone_textes(partage["menton"], partage["vh"], haut)
+                    if ouvre:
+                        if "ouv2" not in bandeaux:
+                            bandeaux["ouv2"] = image_bandeau(titre, 78, (214, 20, 32, 255), 170)
+                        poser(img, bandeaux["ouv2"], y_t, echelle=1.0 + 0.09 * max(0.0, 1 - t / 0.2))
+                    elif b_source is not None:
+                        poser(img, b_source, y_t - 12)
+                    if not ouvre:
+                        poser(img, b_coin, 292)
+                    y_st = y_t + haut - 75 - 210
+                elif p["type"] == "clip" and titre and t < 2.8 and not st:
                     # 1re seconde comprise SANS le son : le titre d'accroche est déjà là, sous la vidéo
                     if "ouv" not in bandeaux:
                         bandeaux["ouv"] = image_bandeau(titre, 92, (214, 20, 32, 255), 205)
                     poser(img, bandeaux["ouv"], 900, echelle=1.0 + 0.09 * max(0.0, 1 - t / 0.2))
+                elif p["type"] == "clip" and noir and not st:
+                    poser(img, b_coin, 292)
+                    if b_source is not None:
+                        poser(img, b_source, 990)
                 elif p["type"] == "clip":
                     poser(img, b_ecoute, 1240 if st else 905)
                     if b_source is not None:
@@ -603,9 +729,9 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                     cle = (gi, actif)
                     if cle not in cache:
                         rtl = any("\u0600" <= c <= "\u06ff" for w in g for c in w["w"])
-                        cache[cle] = image_sous_titre([w["w"] for w in g], actif, rtl, p["type"] == "clip")
+                        cache[cle] = image_sous_titre([w["w"] for w in g], actif, rtl, p["type"] == "clip", 1 if split or duo else 2)
                     age = t - g[0]["t0"]
-                    poser(img, cache[cle], CAP_Y - 210, echelle=1.0 + 0.16 * max(0.0, 1 - age / 0.13))
+                    poser(img, cache[cle], y_st, echelle=1.0 + 0.16 * max(0.0, 1 - age / 0.13))
             if titre and not doc and p["type"] == "moi":
                 if change or k == 0 or place is None:
                     place = bandeau_titre(t < fin_titre)
@@ -646,20 +772,28 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
         inserts = [(t, max(0.0, a), min(dv, b)) for t, a, b in inserts]
         mots_video = data.get("transcription") or []
         source = str(yt.get("source") or "")
-    plans = plan_montage(words, duree, inserts, ouv, pauses_du_son(moi), pauses_du_son(video) if video else [])
+    pauses = pauses_du_son(moi)
+    plans = plan_montage(words, duree, inserts, ouv, pauses, pauses_du_son(video) if video else [])
     if not plans:
         raise RuntimeError("aucune parole dans ta vidéo")
     mots = mots_de_sortie(plans, words, mots_video)
     docs = []
     if doc_mode and pages_dir:
         from . import document as D
+        from .util import probe as _p
         evs = D.evenements(data, [{"w": m["w"], "t0": m["t0"], "t1": m["t1"]} for m in mots],
                            plans[-1]["t"] + plans[-1]["n"] / FPS)
         pages = {p["n"]: pages_dir / p["image"] for p in data.get("pages") or []}
         sc = D.Scene(W, H)
         # Short : rien d'important dans les 15 % du haut, les 25 % du bas ni sous les boutons de droite
-        sc.tete, sc.entete_max = (54, 292), 860
-        sc.vue, sc.bande, sc.fs = (43, 390, 994, 770), (120, 1185, 840, 250), 66
+        # la page remplit la largeur ; toi en train de la lire en dessous (écran partagé), sauf objectif caché
+        i_m = _p(moi)
+        seul = ecran_noir(moi, duree, i_m["w"], i_m["h"])
+        sc.tete, sc.entete_max, sc.plein, hd = (54, 292), 860, True, 0 if seul else 1040
+        if seul:
+            sc.vue, sc.bande, sc.fs = (0, 200, W, 940), (120, 1185, 840, 250), 66
+        else:
+            sc.vue, sc.bande, sc.fs = (0, 200, W, 740), (120, 830, 840, 210), 62
         et = D.ETIQUETTES.get((data.get("langue") or "fr")[:2], D.ETIQUETTES["fr"])
         for k, e in enumerate(evs):
             img = pages.get(e["page"])
@@ -668,11 +802,11 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
             clip = work / f"short-doc-{k:02d}.mp4"
             try:
                 D.rendre_evenement(e, D.Page(img, sc), sc, data.get("document") or {}, clip, k, et)
-                docs.append((e["debut"], e["fin"], clip))
+                docs.append((e["debut"], e["fin"], clip, hd))
             except Exception as x:  # noqa: BLE001
                 log.warning("affichage du document %d non rendu : %s", k, str(x)[:160])
-    from .util import probe as _p
-    m = _p(moi)
+    from .util import probe as _p2
+    m = _p2(moi)
     noir = ecran_noir(moi, duree, m["w"], m["h"])
     pages_noir = []
     if noir and doc_mode and pages_dir:
@@ -686,7 +820,7 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
         codes = pays_de(titre, str(yt.get("titre") or ""), str(yt.get("description") or ""),
                         " ".join(str(t) for t in yt.get("tags") or []), " ".join(w["w"] for w in words))
     muette = work / "short-muet.mp4"
-    impacts = rendre(plans, mots, moi, video, wh, titre, source, muette, docs, langue, noir, pages_noir, codes)
+    impacts = rendre(plans, mots, moi, video, wh, titre, source, muette, docs, langue, noir, pages_noir, codes, pauses)
     son = work / "short-son.wav"
     bande_son(plans, moi, video, son, impacts)
     out.parent.mkdir(parents=True, exist_ok=True)
