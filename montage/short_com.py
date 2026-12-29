@@ -594,6 +594,9 @@ def monter(data: dict, src: Path, info: dict, words: list, sents: list, att_dir:
     """Appelé par montage.__main__ quand la liste demande un Short : produit montage-final.mp4, miniature, PLAN.md."""
     from .assets import list_attachments
     from .commentaire import attribuer, video_commentee
+    # bruits sans parole (chaise, souris, porte, moto…) : les mots étirés par-dessus sont recalés, le bruit saute
+    from .parole import caler_mots, fiables, zones_vides
+    caler_mots(words, fiables(words, zones_vides(src)))
     from .keywords import find_occurrences
     video, inserts, oublies = None, [], []
     if str(data.get("mode") or "") != "document":

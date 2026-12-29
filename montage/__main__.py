@@ -27,7 +27,7 @@ from .media import face_center
 from .panels import open_image, render_panel
 from .plan import ask, video_lines
 from .render import Ctx, build_audio, extract_main_audio, mux, render_video
-from .timeline import keep_ranges, out_time, schedule
+from .timeline import CUT, keep_ranges, out_time, schedule
 from .transcribe import sentences, transcribe
 from .util import norm, probe, save_json, tc
 
@@ -677,13 +677,26 @@ def main(argv=None) -> int:
             voice_free = voice_free_fn(src, work, words)
         except Exception as e:  # noqa: BLE001
             log.warning("mesure du niveau de ta voix impossible : %s", e)
+    # vraie détection de la voix : tout passage sans parole (bruits compris) est coupé
+    vides = []
+    if info["audio"] and words and (opts["couper_silences"] in CUT or long_gap):
+        from .parole import caler_mots, fiables, retirer, zones_vides
+        vides = fiables(words, zones_vides(src))
+        n_cales = caler_mots(words, vides)
+        sil_all = merge(sil_all, vides)
+        log.info("Voix : %d passage(s) sans parole à couper (%.0f s), %d mot(s) étiré(s) par un bruit recalé(s)",
+                 len(vides), sum(b - a for a, b in vides), n_cales)
     keep = keep_ranges(words, sil_all, info["duration"], opts["couper_silences"], b0, long_gap=long_gap,
                        voice_free=voice_free)
+    if vides:
+        keep = retirer(keep, vides)
     env_son = None
     if info["audio"]:
         try:   # analyse fine du son : chaque coupe est vérifiée à l'oreille (aucun début de mot mangé)
             from .pauses import sound_env
             env_son = sound_env(src, work)
+            from .parole import eteindre
+            eteindre(env_son, vides)
         except Exception as e:  # noqa: BLE001
             log.warning("analyse fine du son impossible : %s (coupes comme avant)", e)
     energy, voice_info = None, None
