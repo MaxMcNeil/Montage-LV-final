@@ -536,8 +536,8 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
         i = probe(video)
         wh = (i["w"], i["h"])
         dv = float(i["duration"])
-        ouv = [(max(0.0, o["start"]), min(dv, o["end"])) for o in (data.get("ouvertures") or [data.get("ouverture") or {}])
-               if o.get("end", 0) > o.get("start", 0)][:1]
+        from .commentaire import ouvertures_sans_doublon
+        ouv = [(max(0.0, o["start"]), min(dv, o["end"])) for o in ouvertures_sans_doublon(None, data)][:1]
         inserts = [(t, max(0.0, a), min(dv, b)) for t, a, b in inserts]
         mots_video = data.get("transcription") or []
         source = str(yt.get("source") or "")
