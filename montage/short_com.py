@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -20,11 +21,12 @@ from . import config as C
 log = logging.getLogger("montage.short")
 
 W, H, FPS, SR = 1080, 1920, 30, 48000
-CAP_Y = 1380                      # sous-titres : au-dessus des boutons et du texte de YouTube Shorts
+BAS_TITRE = 1110                  # le titre s'arrête au-dessus des sous-titres
+CAP_Y = 1250                      # sous-titres : au-dessus des boutons et du texte de YouTube Shorts
 MAX_S = 179.0                     # au-delà, YouTube ne le classe plus en Short
 POLICES = Path(__file__).parent / "habillage_v_fonts"
 TRANSITIONS = ("flash", "fouet", "zoom", "glitch")
-ZOOMS = (1.0, 1.12, 1.04, 1.18)
+ZOOMS = (1.0, 1.10, 1.05, 1.12)
 
 
 def est_short(chemins) -> dict | None:
@@ -40,10 +42,15 @@ def est_short(chemins) -> dict | None:
 
 
 # ------------------------------------------------------------------ montage : les morceaux
+HESITATION = re.compile(r"^(e+u+h+|h+e+u+|h+u+m+|u+m+|b+e+u+h+)[.,…!?]*$", re.I)
+
+
 def morceaux_parole(words: list, duree: float, trou: float = 0.32) -> list:
     """Intervalles (a, b) de ta vidéo où tu parles : les silences sautent."""
     out, prec = [], ""
     for w in words:
+        if HESITATION.match(str(w["w"]).strip()):
+            continue
         a, b = max(0.0, w["t0"] - 0.08), min(duree, w["t1"] + 0.14)
         if out and a - out[-1][1] < trou:
             d = a - out[-1][0]
@@ -59,20 +66,59 @@ def morceaux_parole(words: list, duree: float, trou: float = 0.32) -> list:
     return [(a, b) for a, b in out if b - a > 0.12]
 
 
-def plan_montage(words: list, duree: float, inserts: list, ouverture: list) -> list:
+def pauses_du_son(src) -> list:
+    """Pauses réelles de plus de 0,2 s, mesurées sur le SON (les horaires des mots s'étirent par-dessus) ; [] si impossible."""
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                           capture_output=True, timeout=900)
+        x = np.frombuffer(r.stdout, np.int16).astype(np.float32) / 32768
+        n = len(x) // 160
+        if n < 50:
+            return []
+        d2 = np.diff(x, 2, prepend=[0.0, 0.0])
+        bb, hf = (10 * np.log10((v[:n * 160].reshape(n, 160) ** 2).mean(1) + 1e-18) for v in (x, d2))
+        seuil = lambda v, m: np.percentile(v, 10) + max(m, 0.22 * (np.percentile(v, 90) - np.percentile(v, 10)))   # noqa: E731
+        bb, hf = np.asarray(bb), np.asarray(hf)
+        act = np.concatenate([[True], (bb > seuil(bb, 6)) | (hf > seuil(hf, 8)), [True]])
+        act[1:-1] &= bb > np.percentile(bb, 90) - 30                 # souffle 30 dB sous la voix : inaudible
+        b = np.flatnonzero(np.diff(act.astype(int)))
+        for a, c in zip(b[1::2], b[2::2]):                          # déclic isolé (≤ 30 ms) dans un silence : pas une parole
+            if c - a <= 3 and not act[max(0, a - 7):a + 1].any() and not act[c + 1:c + 9].any():
+                act[a + 1:c + 1] = False
+        bords = np.flatnonzero(np.diff(act.astype(int)))
+        return [(a / 100 + 0.07, b / 100 - 0.07) for a, b in zip(bords[::2], bords[1::2]) if b - a > 20]
+    except Exception as e:  # noqa: BLE001
+        log.warning("pauses non mesurées (%s) : coupes d'après la transcription", str(e)[:80])
+        return []
+
+
+def serrer(morceaux: list, pauses: list) -> list:
+    """Retire les pauses des morceaux gardés ; résultat douteux (son atypique) : morceaux d'avant."""
+    out = list(morceaux)
+    for x, y in pauses:
+        out = [p for a, b in out for p in ([(a, b)] if y <= a or x >= b else [(a, min(b, x)), (max(a, y), b)]) if p[1] - p[0] >= 0.06]
+    duree = lambda v: sum(b - a for a, b in v)   # noqa: E731
+    return out if out and duree(out) >= 0.55 * duree(morceaux) else list(morceaux)
+
+
+def plan_montage(words: list, duree: float, inserts: list, ouverture: list, pauses: list | None = None,
+                 pauses_v: list | None = None) -> list:
     """Suite de plans : {"type": "moi"|"clip", "a", "b"}. inserts : [(instant dans ta vidéo, a, b)] dans la vidéo commentée."""
-    plans = [{"type": "clip", "a": a, "b": b, "role": "ouverture"} for a, b in ouverture]
+    def clip(a, b, role):                                          # blancs de l'extrait retirés ; un seul « extrait » compté
+        return [{"type": "clip", "a": x, "b": y, "role": role if k == 0 else "suite"}
+                for k, (x, y) in enumerate(serrer([(a, b)], pauses_v or []))]
+    plans = [p for a, b in ouverture for p in clip(a, b, "ouverture")]
     reste = sorted(inserts)
-    for a, b in morceaux_parole(words, duree):
+    for a, b in serrer(morceaux_parole(words, duree), pauses or []):
         while reste and reste[0][0] < b:
             t, ca, cb = reste.pop(0)
             if t > a + 0.25:
                 plans.append({"type": "moi", "a": a, "b": t})
                 a = t
-            plans.append({"type": "clip", "a": ca, "b": cb, "role": "extrait"})
+            plans += clip(ca, cb, "extrait")
         if b - a > 0.1:
             plans.append({"type": "moi", "a": a, "b": b})
-    plans += [{"type": "clip", "a": ca, "b": cb, "role": "extrait"} for _, ca, cb in reste]
+    plans += [p for _, ca, cb in reste for p in clip(ca, cb, "extrait")]
     t = 0.0
     for p in plans:
         p["t"] = round(t * FPS) / FPS
@@ -92,6 +138,16 @@ def mots_de_sortie(plans: list, mes_mots: list, mots_video: list) -> list:
                 t0 = p["t"] + max(0.0, w["t0"] - p["a"])
                 out.append({"w": str(w["w"]).strip(), "t0": t0, "t1": min(p["t"] + p["n"] / FPS, p["t"] + w["t1"] - p["a"]),
                             "src": p["type"]})
+    # mot étiré par la transcription dont le milieu tombe dans une pause coupée : rattaché au plan où on l'entend
+    moi = [p for p in plans if p["type"] == "moi"]
+    for w in mes_mots:
+        m = (w["t0"] + w["t1"]) / 2
+        if not moi or any(p["a"] <= m < p["b"] for p in moi):
+            continue
+        p = max(moi, key=lambda p: min(p["b"], w["t1"]) - max(p["a"], w["t0"]))
+        if min(p["b"], w["t1"]) - max(p["a"], w["t0"]) > 0.03:
+            out.append({"w": str(w["w"]).strip(), "t0": p["t"] + max(0.0, w["t0"] - p["a"]),
+                        "t1": min(p["t"] + p["n"] / FPS, p["t"] + w["t1"] - p["a"]), "src": "moi"})
     return sorted(out, key=lambda w: w["t0"])
 
 
@@ -136,8 +192,8 @@ def image_sous_titre(mots: list, actif: int, rtl: bool, extrait: bool) -> np.nda
     taille = 118
     while True:
         f = _police(taille, " ".join(txt))
-        lg = _lignes(d, txt, f, W - 190)
-        if (len(lg) <= 2 and all(d.textlength(t, font=f) <= W - 190 for t in txt)) or taille <= 54:
+        lg = _lignes(d, txt, f, W - 324)
+        if (len(lg) <= 2 and all(d.textlength(t, font=f) <= W - 324 for t in txt)) or taille <= 54:
             break
         taille -= 8
     pas = int(taille * 1.32)
@@ -165,8 +221,8 @@ def image_bandeau(texte: str, taille: int, fond: tuple, haut: int = 300) -> np.n
     mots = (texte if rtl else texte.upper()).split()
     while True:
         f = _police(taille, texte)
-        lg = _lignes(d, mots, f, W - 180)
-        if (len(lg) * taille * 1.3 <= haut - 10 and all(d.textlength(m, font=f) <= W - 180 for m in mots)) or taille <= 40:
+        lg = _lignes(d, mots, f, W - 324)
+        if (len(lg) * taille * 1.3 <= haut - 10 and all(d.textlength(m, font=f) <= W - 324 for m in mots)) or taille <= 40:
             break
         taille -= 6
     y = (haut - len(lg) * taille * 1.3) / 2
@@ -297,7 +353,7 @@ def bande_son(plans: list, moi: Path, video: Path | None, sortie: Path, impacts:
     brut = sortie.with_suffix(".f32")
     np.clip(mix[:total], -1, 1).astype(np.float32).tofile(brut)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(brut), "-af",
-                    "highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=6:release=140:makeup=1.6,loudnorm=I=-14:TP=-1.5:LRA=9,"
+                    "highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=6:release=140:makeup=1.6,loudnorm=I=-13:TP=-1.5:LRA=9,"
                     "alimiter=limit=0.79:level=disabled,aresample=48000", "-c:a", "pcm_s16le", str(sortie)], check=True)
     brut.unlink(missing_ok=True)
 
@@ -314,7 +370,29 @@ def visage(path, t: float, src_w: int, src_h: int) -> tuple | None:
     if len(f) == 0:
         return None
     x, y, fw, fh = max(f, key=lambda r: r[2] * r[3])
-    return (x + fw / 2) / w, (y + fh * 0.4) / h
+    return (x + fw / 2) / w, (y + fh * 0.4) / h, (y - fh * 0.28) / h, (y + fh * 1.1) / h     # + haut du crâne, menton (barbe)
+
+
+def tete_a_l_ecran(v: tuple, dims: tuple) -> tuple:
+    """(haut, bas) de ta tête en pixels dans le 9:16, au zoom le plus fort."""
+    sw, sh = dims
+    if not sw or not sh:
+        return 290, 800
+    if sw > sh * 1.2:
+        ys = [330 + y * 1440 for y in v[2:4]]
+    else:
+        nh = sh * max(W / sw, H / sh)
+        ys = [y * nh - (nh - H) / 2 for y in v[2:4]]
+    ancre = H * 0.36
+    return tuple(min(y, ancre + 1.15 * (y - ancre)) if k == 0 else max(y, ancre + 1.15 * (y - ancre)) for k, y in enumerate(ys))
+
+
+def place_titre(tete: tuple, haut: int) -> tuple:
+    """(y, hauteur) du titre : jamais sur ta tête, jamais sous l'interface (15 % du haut), jamais sur les sous-titres."""
+    if tete[0] - 290 >= haut:
+        return 290, haut
+    y = int(min(max(300, tete[1] + 14), BAS_TITRE - 120))
+    return y, min(haut, BAS_TITRE - y)
 
 
 def cadre_moi(path, p: dict, dims: tuple, dernier: list) -> str:
@@ -360,7 +438,7 @@ def fond_sans_visage(video: Path, wh: tuple, a: float, n: int, dv: float):
         fw = int(round(fh * vw / vh / 2)) * 2
     vf = (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,"
           f"boxblur=10:2,scale={W}:{H},eq=brightness=-0.28[bg];[y]scale={fw}:{fh},pad={fw + 8}:{fh + 8}:4:4:white[fg];"
-          f"[bg][fg]overlay=(W-w)/2:{max(330, 760 - fh // 2)}")
+          f"[bg][fg]overlay=(W-w)/2:{590 if fh <= 560 else 430}")
     a = a % max(0.5, dv - n / FPS - 0.2) if dv > n / FPS + 0.7 else 0.0
     return _lire(video, a, n, vf, W, H)
 
@@ -373,9 +451,9 @@ def fond_document(page: Path, n: int):
         k = max(W / im.width, H / im.height)
         bg = im.resize((int(im.width * k) + 1, int(im.height * k) + 1)).crop((0, 0, W, H)).filter(ImageFilter.GaussianBlur(28))
         bg = ImageEnhance.Brightness(bg).enhance(0.4)
-        k = min(960 / im.width, 800 / im.height)
+        k = min(960 / im.width, 560 / im.height)
         fg = im.resize((max(2, int(im.width * k)), max(2, int(im.height * k))), Image.LANCZOS)
-        bg.paste(fg, ((W - fg.width) // 2, 330 + (800 - fg.height) // 2))
+        bg.paste(fg, ((W - fg.width) // 2, 590 + (560 - fg.height) // 2))
     a = np.asarray(bg)
     for _ in range(n):
         yield a
@@ -421,8 +499,13 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     total = plans[-1]["t"] + plans[-1]["n"] / FPS
     grp = groupes(mots)
     cache: dict = {}
-    b_titre = image_bandeau(titre, 100, (214, 20, 32, 255), 300) if titre else None
-    b_petit = image_bandeau(titre, 46, (10, 10, 14, 200), 150) if titre else None
+    bandeaux: dict = {}
+
+    def bandeau_titre(gros: bool) -> tuple:
+        y, h = place_titre((590, 1100) if noir else tete_a_l_ecran(dernier[0], dims), 290 if gros else 120)
+        if (gros, h) not in bandeaux:                              # fond plein rouge (accroche), puis contour (rappel)
+            bandeaux[(gros, h)] = image_bandeau(titre, 100, (214, 20, 32, 255), h) if gros else image_bandeau(titre, 50, (10, 10, 14, 200), h)
+        return bandeaux[(gros, h)], y
     b_ecoute = image_bandeau(ECOUTE.get((lang or "fr")[:2], ECOUTE["fr"]), 70, (214, 20, 32, 255), 130).copy()
     b_source = image_bandeau(source[:60], 34, (10, 10, 14, 190), 90) if source else None
     docs = docs or []
@@ -431,16 +514,23 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     dv = float(probe_duree(video)) if noir and video else 0.0
     curseur, k_page = 0.0, 0
     impacts, k_tr, k_zoom, gi, image_n, dernier_tr = [], 0, 0, 0, 0, 0.0
-    debut_phrase = True
+    t_cadre, suite, filtre_moi, place = 0.0, total, "", None
+    # le Short s'ouvre sur l'extrait choc : le grand titre arrive avec ta 1re image (avant, « écoutez ça » occupe l'écran)
+    fin_titre = next((p["t"] for p in plans if p["type"] == "moi"), 0.0) + 2.8
     vw, vh = video_wh
     vertical_v = vh > vw * 1.15 if vw else False
     st = bool(video) and deja_sous_titree(video)        # jamais deux couches de sous-titres, rien sur son bandeau
     from .util import probe
     info_m = probe(moi)
-    dims, dernier = (info_m["w"], info_m["h"]), [(0.5, 0.36)]
+    dims, dernier = (info_m["w"], info_m["h"]), [(0.5, 0.36, 0.12, 0.42)]
     for ip, p in enumerate(plans):
         nouveau = ip == 0 or plans[ip - 1]["type"] != p["type"] or p.get("role") == "ouverture"
-        if p["type"] == "moi" and (nouveau or debut_phrase):
+        # beaucoup de petites coupes (pauses retirées) : cadrage et fond ne changent qu'après ≥ 1,8 s, jamais de clignotement
+        change = nouveau or p["t"] - t_cadre >= 1.8
+        if change:
+            t_cadre = p["t"]
+            suite = next((q["t"] for q in plans[ip + 1:] if q["type"] != p["type"] or q["t"] - t_cadre >= 1.8), total)
+        if p["type"] == "moi" and change:
             k_zoom += 1
         if nouveau or p["t"] - dernier_tr >= 3.6:          # jamais plus de quelques secondes sans un effet
             dernier_tr = p["t"]
@@ -452,27 +542,32 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
             genre = None
         if p["type"] == "moi" and noir and video:
             flux = fond_sans_visage(video, video_wh, curseur, p["n"], dv)
-            curseur += p["n"] / FPS + 7.0                      # jamais deux fois le même moment d'affilée
+            fin_plan = ip + 1 >= len(plans) or plans[ip + 1]["type"] != "moi" or plans[ip + 1]["t"] - t_cadre >= 1.8
+            curseur += p["n"] / FPS + (7.0 if fin_plan else 0.0)   # jamais deux fois le même moment d'affilée
         elif p["type"] == "moi" and noir and pages:
-            flux = fond_document(pages[k_page % len(pages)], p["n"])
-            k_page += 1
+            k_page += 1 if change else 0
+            flux = fond_document(pages[(k_page - 1) % len(pages)], p["n"])
         elif p["type"] == "moi":
-            flux = _lire(moi, p["a"], p["n"], cadre_moi(moi, p, dims, dernier), W, H)
+            if change or not filtre_moi:
+                filtre_moi = cadre_moi(moi, p, dims, dernier)
+            flux = _lire(moi, p["a"], p["n"], filtre_moi, W, H)
         else:
             if vertical_v:
                 # sous-titrée : aucun rognage (le bandeau du haut reste entier)
-                vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2" if st else
+                vf = (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,boxblur=10:2,"
+                      f"scale={W}:{H},eq=brightness=-0.22[bg];[y]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];"
+                      f"[bg][fg]overlay=(W-w)/2:(H-h)/2" if st else
                       f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}")
                 flux = _lire(video, p["a"], p["n"], vf, W, H)
             else:
                 fh = int(round(W * vh / vw / 2)) * 2 if vw else 608
-                y0 = 640 - fh // 2 if fh < 760 else 260
+                y0 = 290
                 vf = (f"split[x][y];[x]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},scale=270:480,"
                       f"boxblur=8:2,scale={W}:{H},eq=brightness=-0.22[bg];[y]scale={W}:{fh}[fg];[bg][fg]overlay=0:{y0}")
                 flux = _lire(video, p["a"], p["n"], vf, W, H)
         for k, src in enumerate(flux):
             t = p["t"] + k / FPS
-            zoom = ZOOMS[k_zoom % len(ZOOMS)] + 0.035 * k / max(1, p["n"]) if p["type"] == "moi" else 1.0 + 0.05 * k / max(1, p["n"])
+            zoom = ZOOMS[k_zoom % len(ZOOMS)] + 0.03 * min(1.0, (t - t_cadre) / max(0.5, suite - t_cadre)) if p["type"] == "moi" else 1.0 + 0.05 * k / max(1, p["n"])
             secousse = 0.0
             while gi + 1 < len(grp) and grp[gi + 1][0]["t0"] <= t + 0.02:
                 gi += 1
@@ -494,10 +589,15 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
             if img is src or not img.flags.writeable:
                 img = img.copy()
             if not doc:                                            # le document affiche déjà son propre texte
-                if p["type"] == "clip":
-                    poser(img, b_ecoute, 1400 if st else 150)
+                if p["type"] == "clip" and titre and t < 2.8 and not st:
+                    # 1re seconde comprise SANS le son : le titre d'accroche est déjà là, sous la vidéo
+                    if "ouv" not in bandeaux:
+                        bandeaux["ouv"] = image_bandeau(titre, 92, (214, 20, 32, 255), 205)
+                    poser(img, bandeaux["ouv"], 900, echelle=1.0 + 0.09 * max(0.0, 1 - t / 0.2))
+                elif p["type"] == "clip":
+                    poser(img, b_ecoute, 1240 if st else 905)
                     if b_source is not None:
-                        poser(img, b_source, 1540 if st else 290)
+                        poser(img, b_source, 1350 if st else 1020)
                 if not (st and p["type"] == "clip") and g and g[0]["t0"] - 0.05 <= t <= g[-1]["t1"] + 0.35 and g[0]["src"] == p["type"]:
                     actif = max(i for i, w in enumerate(g) if w["t0"] <= t + 0.05) if g[0]["t0"] <= t + 0.05 else 0
                     cle = (gi, actif)
@@ -506,13 +606,18 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                         cache[cle] = image_sous_titre([w["w"] for w in g], actif, rtl, p["type"] == "clip")
                     age = t - g[0]["t0"]
                     poser(img, cache[cle], CAP_Y - 210, echelle=1.0 + 0.16 * max(0.0, 1 - age / 0.13))
-            if b_titre is not None and not doc:
-                if t < 2.8 and p["type"] == "moi":
-                    poser(img, b_titre, 80, echelle=1.0 + 0.09 * max(0.0, 1 - t / 0.2), alpha=min(1.0, (2.8 - t) / 0.25))
-                elif t >= 2.8 and p["type"] == "moi":
-                    poser(img, b_petit, 150)
+            if titre and not doc and p["type"] == "moi":
+                if change or k == 0 or place is None:
+                    place = bandeau_titre(t < fin_titre)
+                if t >= fin_titre and place[0].shape[0] > 120:
+                    place = bandeau_titre(False)
+                if t < fin_titre:
+                    poser(img, place[0], place[1], echelle=1.0 + 0.09 * max(0.0, 1 - (t - fin_titre + 2.8) / 0.2),
+                          alpha=min(1.0, (fin_titre - t) / 0.25))
+                else:
+                    poser(img, *place)
             if drap is not None:
-                poser(img, drap, 1610)
+                poser(img, drap, 1340)
             img[0:12, : int(W * min(1.0, t / total))] = (255, 214, 10)          # barre de progression
             enc.stdin.write(img.tobytes())
             image_n += 1
@@ -541,7 +646,7 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
         inserts = [(t, max(0.0, a), min(dv, b)) for t, a, b in inserts]
         mots_video = data.get("transcription") or []
         source = str(yt.get("source") or "")
-    plans = plan_montage(words, duree, inserts, ouv)
+    plans = plan_montage(words, duree, inserts, ouv, pauses_du_son(moi), pauses_du_son(video) if video else [])
     if not plans:
         raise RuntimeError("aucune parole dans ta vidéo")
     mots = mots_de_sortie(plans, words, mots_video)
@@ -552,6 +657,9 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
                            plans[-1]["t"] + plans[-1]["n"] / FPS)
         pages = {p["n"]: pages_dir / p["image"] for p in data.get("pages") or []}
         sc = D.Scene(W, H)
+        # Short : rien d'important dans les 15 % du haut, les 25 % du bas ni sous les boutons de droite
+        sc.tete, sc.entete_max = (54, 292), 860
+        sc.vue, sc.bande, sc.fs = (43, 390, 994, 770), (120, 1185, 840, 250), 66
         et = D.ETIQUETTES.get((data.get("langue") or "fr")[:2], D.ETIQUETTES["fr"])
         for k, e in enumerate(evs):
             img = pages.get(e["page"])
@@ -584,6 +692,8 @@ def assembler(moi: Path, words: list, duree: float, data: dict, video: Path | No
     out.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(muette), "-i", str(son), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(out)], check=True)
+    from .son_short import normaliser
+    log.info(normaliser(out))
     return {"noir": noir, "duree": plans[-1]["t"] + plans[-1]["n"] / FPS, "plans": len(plans), "docs": len(docs),
             "extraits": sum(1 for p in plans if p.get("role") == "extrait")}
 
@@ -627,6 +737,8 @@ def monter(data: dict, src: Path, info: dict, words: list, sents: list, att_dir:
     notes = []
     if r["duree"] > MAX_S:
         notes.append(f"⚠ {r['duree']:.0f} s : trop long pour un Short (3 min au plus) — publié comme une vidéo verticale")
+    if 55 < r["duree"] <= MAX_S:
+        notes.append(f"⚠ {r['duree']:.0f} s : au-delà des 55 s visées (publié quand même)")
     if oublies:
         notes.append(f"⚠ {oublies} extrait(s) non placé(s) : dis bien « écoutez ça » à chaque fois")
     if str(data.get("mode") or "") == "document" and not r["docs"]:

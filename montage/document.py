@@ -318,7 +318,7 @@ def _entete(sc: Scene, doc: dict, page_n: int, etiquette: str) -> np.ndarray:
     f2 = _font(fs, True, info)
     d0 = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
     w1 = d0.textlength(_shape(etiquette), font=f1, **_kw(etiquette))
-    w2 = min(sc.W * 0.88 - w1 - fs * 3, d0.textlength(_shape(info), font=f2, **_kw(info)))
+    w2 = min(getattr(sc, "entete_max", sc.W * 0.88) - w1 - fs * 3, d0.textlength(_shape(info), font=f2, **_kw(info)))
     while w2 < d0.textlength(_shape(info), font=f2, **_kw(info)) and len(info) > 12:
         info = info[:-4].rstrip() + "…"
     h = int(fs * 1.9)
