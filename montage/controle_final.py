@@ -144,6 +144,8 @@ def texte(res: dict) -> list:
     """Lignes à écrire dans le plan / le résumé."""
     if res["bloquants"]:
         L = ["## 🛑 PUBLICATION AUTOMATIQUE BLOQUÉE par le contrôle final"] + [f"- {x}" for x in res["bloquants"]]
+    elif not res["vues"]:
+        L = ["## ⚠ Contrôle final : images NON regardées (IA indisponible) — aucun écran vide trouvé, publication normale"]
     else:
         L = [f"## 👁 Contrôle final : rien d'anormal ({res['vues']} images regardées par l'IA)"]
     return L + [f"- ℹ {x}" for x in res["notes"]]

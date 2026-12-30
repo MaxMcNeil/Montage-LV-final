@@ -1105,7 +1105,7 @@ def _controle_final(outd, sujet, paroles, exclus, ai) -> list:
         if r["bloquants"]:
             (outd / "bloque.flag").write_text("; ".join(r["bloquants"]), encoding="utf-8")
         return ([(False, "🛑 publication automatique bloquée : " + x) for x in r["bloquants"]]
-                or [(True, f"contrôle final : {r['vues']} images regardées par l'IA, rien d'anormal")])
+                or ([] if not r["vues"] else [(True, f"contrôle final : {r['vues']} images regardées par l'IA, rien d'anormal")]))
     except Exception as e:  # noqa: BLE001
         log.warning("contrôle final impossible : %s", e)
         return []
