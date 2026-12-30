@@ -509,7 +509,7 @@ def fond_document(page: Path, n: int):
 
 
 def calque_drapeaux(codes: list) -> np.ndarray | None:
-    """Drapeau(x) du pays traité (Shorts arabes), sous les sous-titres."""
+    """Drapeau(x) du pays traité (Shorts arabes), juste sous les sous-titres : jamais dessus (2 lignes comprises), jamais sur un visage."""
     if not codes:
         return None
     from .drapeaux import coller
@@ -548,6 +548,16 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                             "-pix_fmt", "yuv420p", str(sortie_muette)], stdin=subprocess.PIPE)
     total = plans[-1]["t"] + plans[-1]["n"] / FPS
     grp = groupes(mots)
+    # ▶ SANS VISAGE : après l'accroche, la vidéo commentée (ou la page) CONTINUE sous ta voix, puis cartes animées (cartes_short.py)
+    cartes, k_carte = None, 0
+    if noir and (video or pages):
+        from . import cartes_short as K
+        try:
+            cartes, decoupes = K.Cartes(mots), K.repartir(plans, docs or [])
+            plans = decoupes
+        except Exception as x:  # noqa: BLE001 - jamais bloquant
+            cartes = None
+            log.warning("cartes animées impossibles (%s) : vidéo seule", str(x)[:120])
     cache: dict = {}
     bandeaux: dict = {}
 
@@ -603,7 +613,8 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
     hdoc = (docs[0][3] if docs and len(docs[0]) > 3 else 0)
     n_ec, pause_v = 0, None
     for ip, p in enumerate(plans):
-        nouveau = ip == 0 or plans[ip - 1]["type"] != p["type"] or p.get("role") == "ouverture"
+        nouveau = ip == 0 or plans[ip - 1]["type"] != p["type"] or p.get("role") == "ouverture" \
+            or plans[ip - 1].get("fond") != p.get("fond")
         # beaucoup de petites coupes (pauses retirées) : cadrage et fond ne changent qu'après ≥ 1,8 s, jamais de clignotement
         change = nouveau or p["t"] - t_cadre >= 1.8
         if change:
@@ -619,10 +630,24 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                 impacts.append(p["t"])
         else:
             genre = None
-        if p["type"] == "moi" and noir and video:
+        carte = cartes is not None and p.get("fond") == "carte"
+        if carte:
+            k_carte += 1 if nouveau else 0
+            flux = (cartes.image(p["t"] + q / FPS, k_carte) for q in range(p["n"]))
+        elif p["type"] == "moi" and noir and video:
+            if nouveau:
+                bloc = 0.0                                         # durée de ce passage muet
+                for q in plans[ip:]:
+                    if q["type"] != "moi" or q.get("fond") != p.get("fond"):
+                        break
+                    bloc += q["n"] / FPS
+                av = plans[ip - 1] if ip else None
+                if av and av["type"] == "clip":                    # la vidéo CONTINUE là où l'extrait vient de s'arrêter
+                    curseur = av["b"] if av["b"] + bloc <= dv - 0.1 else max(0.0, av["a"] - bloc)
+                elif av:
+                    curseur += 5.0
             flux = fond_sans_visage(video, video_wh, curseur, p["n"], dv, vis_v)
-            fin_plan = ip + 1 >= len(plans) or plans[ip + 1]["type"] != "moi" or plans[ip + 1]["t"] - t_cadre >= 1.8
-            curseur += p["n"] / FPS + (7.0 if fin_plan else 0.0)   # jamais deux fois le même moment d'affilée
+            curseur += p["n"] / FPS
         elif p["type"] == "moi" and noir and pages:
             k_page += 1 if change else 0
             flux = fond_document(pages[(k_page - 1) % len(pages)], p["n"])
@@ -678,7 +703,7 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                 secousse = 14 * (1 - (t - g[0]["t0"]) / 0.2)
             zoom = 1.0 if duo else zoom
             img = cadrer(src, zoom, dx=secousse * np.sin(image_n * 2.4), dy=secousse * np.cos(image_n * 1.7)) \
-                if p["type"] == "moi" or (vertical_v and not st and partage is None) else src.copy()
+                if (p["type"] == "moi" and not carte) or (vertical_v and not st and partage is None and not carte) else src.copy()
             doc = next((d for d in docs if d[0] <= t < d[1]), None)
             if doc:
                 if doc[2] not in lecteurs_doc:
@@ -724,7 +749,7 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                     poser(img, b_ecoute, 1240 if st else 905)
                     if b_source is not None:
                         poser(img, b_source, 1350 if st else 1020)
-                if not (st and p["type"] == "clip") and g and g[0]["t0"] - 0.05 <= t <= g[-1]["t1"] + 0.35 and g[0]["src"] == p["type"]:
+                if not (st and p["type"] == "clip") and not carte and g and g[0]["t0"] - 0.05 <= t <= g[-1]["t1"] + 0.35 and g[0]["src"] == p["type"]:
                     actif = max(i for i, w in enumerate(g) if w["t0"] <= t + 0.05) if g[0]["t0"] <= t + 0.05 else 0
                     cle = (gi, actif)
                     if cle not in cache:
@@ -743,7 +768,7 @@ def rendre(plans: list, mots: list, moi: Path, video: Path | None, video_wh: tup
                 else:
                     poser(img, *place)
             if drap is not None:
-                poser(img, drap, 1340)
+                poser(img, drap, 1396)
             img[0:12, : int(W * min(1.0, t / total))] = (255, 214, 10)          # barre de progression
             enc.stdin.write(img.tobytes())
             image_n += 1
