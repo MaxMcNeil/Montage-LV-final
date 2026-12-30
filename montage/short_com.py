@@ -903,18 +903,6 @@ def monter(data: dict, src: Path, info: dict, words: list, sents: list, att_dir:
         notes.append(f"⚠ {oublies} extrait(s) non placé(s) : dis bien « écoutez ça » à chaque fois")
     if str(data.get("mode") or "") == "document" and not r["docs"]:
         notes.append("⚠ aucune citation du document retrouvée dans ta voix : le document n'est pas affiché")
-    try:
-        if r["noir"]:                  # sans visage : image tirée du Short lui-même (jamais un écran noir)
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(final), "-frames:v", "1", "-q:v", "2",
-                            str(outd / "miniature.jpg")], check=True)
-            raise StopIteration
-        from . import miniature as MI
-        MI.make(outd / "miniature.jpg", work / "short" / "mini", lang, str(yt.get("accroche") or titre), src,
-                [w["t1"] + 0.05 for w in words[:: max(1, len(words) // 12)]], None, None)
-    except StopIteration:
-        pass
-    except Exception as e:  # noqa: BLE001
-        log.warning("miniature du Short non faite : %s", e)
     plan = [f"# {'✅ PRÊT À PUBLIER' if ok else '⚠ À VÉRIFIER AVANT DE PUBLIER'}", "",
             f"## Short commentaire — {r['duree']:.0f} s · {r['plans']} plans · {r['extraits']} extrait(s) · {r['docs']} affichage(s) du document",
             *[f"- {n}" for n in notes], "", "## Pour YouTube", f"**Titre conseillé** : {titre}", f"**Langue** : {lang}",
