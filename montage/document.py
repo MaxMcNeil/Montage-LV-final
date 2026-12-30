@@ -617,7 +617,16 @@ def _rendre_tache(t) -> bool:
         return False
 
 
-def appliquer(video: Path, data: dict, pages_dir: Path, work: Path) -> bool:
+def prolonger(evs: list, duree: float, premiere: float, ensuite: float) -> None:
+    """▶ Le document RESTE à l'écran pendant que tu le commentes (30/12/2026) : plus longtemps après la 1re citation."""
+    k = 0
+    for e, s in zip(evs, evs[1:] + [None]):
+        if e["type"] == "citation":
+            e["fin"] = max(e["fin"], min(e["fin"] + (ensuite if k else premiere), duree, s["debut"] - 0.05 if s else duree))
+            k += 1
+
+
+def appliquer(video: Path, data: dict, pages_dir: Path, work: Path, suite: str = "") -> bool:
     W, H, duree = _probe(video)
     if not W or not duree:
         log.warning("vidéo illisible : %s", video)
@@ -625,6 +634,8 @@ def appliquer(video: Path, data: dict, pages_dir: Path, work: Path) -> bool:
     work.mkdir(parents=True, exist_ok=True)
     words = _transcrire(video, work, data.get("langue") or "")
     evs = evenements(data, words, duree)
+    if suite:
+        prolonger(evs, duree, *(float(x) for x in suite.split(",")))
     nb_c = sum(1 for e in evs if e["type"] == "citation")
     nb_r = len(evs) - nb_c
     print(f"📄 {video.name} : {nb_c} citation(s) et {nb_r} renvoi(s) retrouvés dans ta voix "
@@ -698,6 +709,7 @@ def main(argv=None) -> int:
     ap.add_argument("--json", required=True)
     ap.add_argument("--pages", required=True)
     ap.add_argument("--work", default="work")
+    ap.add_argument("--suite", default="", help="sans visage : secondes de document gardées sous ta voix, « 1re,suivantes » (ex. 6,4)")
     ap.add_argument("videos", nargs="+")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -712,7 +724,7 @@ def main(argv=None) -> int:
         if not p.exists():
             continue
         try:
-            if appliquer(p, data, Path(a.pages), Path(a.work)):
+            if appliquer(p, data, Path(a.pages), Path(a.work), a.suite):
                 faits.append(p.name)
         except Exception as e:  # noqa: BLE001 — jamais bloquant : la vidéo d'origine reste
             print(f"::warning::document commenté : affichage du document impossible sur {p.name} ({str(e)[:200]}) — vidéo gardée telle quelle")
