@@ -172,23 +172,31 @@ def _memes_noms(attendu: str, vu: str) -> bool:
     return all(any(SequenceMatcher(None, t, u).ratio() >= 0.8 for u in long_) for t in court)
 
 
-def _sans_visage(path: Path) -> bool | None:
-    """Photo d'un LIEU / FAIT / OBJET : refusée si un visage de personne y domine (on ne sait pas qui c'est — jamais
+def _sans_visage(path: Path, q: str = "", titre: str = "") -> bool | None:
+    """Photo d'un LIEU / FAIT / OBJET : refusée si elle montre un AUTRE sujet ou un autre pays (30/12/2026 : des
+    responsables indiens sur une vidéo d'Oman), ou si un visage de personne y domine (on ne sait pas qui c'est — jamais
     le visage d'un inconnu ou d'une personnalité au hasard à côté d'une affaire). None = IA indisponible."""
     if VERIF is None or not getattr(VERIF, "ok", False):
         return None
     try:
         j = VERIF.json("Regarde cette image. Un ou plusieurs VISAGES de personnes y sont-ils bien visibles et "
                        "reconnaissables (portrait, personne au premier plan, foule de près) ? Une silhouette lointaine, "
-                       "de dos ou floue ne compte pas. Réponds en JSON : {\"visage\": true|false}",
-                       image=("image/jpeg", Path(path).read_bytes()), media_key="visage|" + __import__("hashlib").md5(Path(path).read_bytes()).hexdigest())
+                       "de dos ou floue ne compte pas.\n"
+                       f"Cette image doit illustrer : « {q} ». Elle vient d'une page intitulée « {titre or 'inconnu'} ». "
+                       f"La vidéo dit : « {SUJET[:500]} ».\nLis les textes, logos et drapeaux visibles. \"meme_sujet\" : "
+                       "l'image montre-t-elle bien ce sujet, dans le bon pays ? false si le texte, le logo, le drapeau ou le "
+                       "titre de la page parle d'un autre pays, d'autres responsables ou d'une autre affaire, ou au moindre "
+                       "doute.\nRéponds en JSON : {\"visage\": true|false, \"lu\": \"\", \"meme_sujet\": true|false}",
+                       image=("image/jpeg", Path(path).read_bytes()), media_key="sujet|" + __import__("hashlib").md5(Path(path).read_bytes() + f"{q}|{titre}".encode()).hexdigest())
     except Exception:  # noqa: BLE001
         return None
     if not isinstance(j, dict) or "visage" not in j:
         return None
     if j.get("visage"):
         log.info("  photo refusée : un visage non vérifié y domine")
-    return not j.get("visage")
+    if j.get("meme_sujet") is False:
+        log.info("  photo refusée : autre sujet ou autre pays que « %s » (lu : %s)", q, str(j.get("lu") or "")[:80])
+    return not j.get("visage") and j.get("meme_sujet") is not False
 
 
 def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
@@ -223,6 +231,7 @@ def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
     return ok
 
 
+SUJET = ""                # début de ce que tu dis (branché par __main__) : l'IA vérifie que la photo parle bien de CE sujet
 PERSONNES: set = set()   # noms de personnes connus par le plan du montage (normalisés) — branché par __main__
 _EST_P: dict = {}
 
@@ -279,13 +288,13 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
         doit la nommer (nom de famille)."""
         return not _hors_sujet(c) and (not noms or _nomme(c, noms))
 
-    def validee() -> bool:
+    def validee(titre: str = "") -> bool:
         """APRÈS téléchargement, pour une personne : l'IA confirme que c'est bien elle (3 regards au plus par personne)."""
         if vus["ia"] >= 4:     # 4 photos refusées : on arrête, pas de photo (jamais « au hasard » après les refus)
             return False
         vus["ia"] += 1
         if not personne:       # lieu / fait / objet : jamais un visage non vérifié ; IA indisponible = pas de photo
-            return _sans_visage(dest) is True
+            return _sans_visage(dest, q, titre) is True
         return _vue_par_ia(dest, q, role) is True    # IA indisponible ou doute = REFUS (sécurité juridique)
 
     def par_images():
@@ -293,7 +302,7 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
         for c in _bing_images(recherche, lang) + (_bing_images(q, lang) if recherche != q else []):
             if vus["ia"] >= 4:
                 break
-            if bonne(c) and _telecharge(c["img"], dest, lang) and validee():
+            if bonne(c) and _telecharge(c["img"], dest, lang) and validee(c.get("title") or ""):
                 return {"path": str(dest), "title": c["title"] or q, "credit": _host(c["page"]) or _host(c["img"]),
                         "url": c["page"], "personne": personne}
         return None
@@ -306,7 +315,7 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
             if vus["ia"] >= 4:
                 break
             for u in (_og(a["page"], lang), a.get("thumb") or ""):
-                if _telecharge(u, dest, lang) and validee():
+                if _telecharge(u, dest, lang) and validee(a.get("title") or ""):
                     return {"path": str(dest), "title": a["title"] or q, "credit": _host(a["page"]), "url": a["page"],
                             "personne": personne}
         return None

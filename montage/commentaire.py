@@ -212,7 +212,7 @@ def ouvertures_sans_doublon(ai, data: dict) -> list:
 def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_for=None):
     """(ouverture, extraits « écoutez ça », informations pour PLAN.md)."""
     from .assets import prepare_insert
-    from .keywords import find_occurrences, pause_after
+    from .keywords import find_occurrences, instant_annonce, vraies_annonces
     from .pauses import merge
     from .util import tc
     info = {"items": [], "passages": len(data["passages"]), "video": data.get("video")}
@@ -255,6 +255,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
     # « écoutez ça » : toutes les occurrences, y compris sans vrai silence (le script te fait marquer une pause)
     occ = find_occurrences(words)
     sil = merge(tr.get("silences") or [], quiet)
+    occ = vraies_annonces(occ, words, sil, len(data["passages"]))
     inserts = []
     for o, p, why in attribuer(occ, words, data["passages"]):
         item = {"phrase": o["phrase"], "t0": o["t0"], "why": why, "inserted": False}
@@ -266,12 +267,10 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
             item["why"] = "passage illisible dans la vidéo commentée"
             continue
         a["pause_titre"] = str(p.get("titre") or "")
-        t = pause_after(words, sil, o["w1"], 12.0)
+        t = instant_annonce(words, sil, o)[0]
         s_i = next((s["i"] for s in sents if s["w0"] <= o["w1"] <= s["w1"]), 0)
         ins = {"after": s_i, "asset": a, "attachment": x["id"], "clip": a["clip"], "kw": len(inserts),
-               "passage": p, "commentaire": True}
-        if t is not None:
-            ins["forced_t"] = t
+               "passage": p, "commentaire": True, "forced_t": t, "exact": True}
         inserts.append(ins)
         item.update(inserted=True, n=p.get("n"), titre=p.get("titre"), at=t)
     joues = {i["passage"].get("n") for i in inserts}

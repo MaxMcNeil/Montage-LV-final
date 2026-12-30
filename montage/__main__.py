@@ -261,6 +261,7 @@ def main(argv=None) -> int:
     from .presse_carte import preparer
     preparer(ai, lang, " ".join(s_["text"] for s_ in sents))
     from . import photo_presse as _pp
+    _pp.SUJET = " ".join(s_["text"] for s_ in sents)[:600]
     _pp.VERIF = ai          # l'IA regarde chaque photo de personne avant qu'elle entre au montage
     att = list_attachments(Path(a.attachments))
     cuts = {}

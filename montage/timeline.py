@@ -201,8 +201,11 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
     # extraits « mot-clé » (écoutez ça…) : instant déjà fixé (silence juste après ta phrase), prioritaires
     for ins in sorted([i for i in inserts if i.get("forced_t") is not None], key=lambda i: i["forced_t"]):
         t = _snap(ins["forced_t"], keep)
+        if t is None and ins.get("exact") and keep:      # instant tombé dans un silence déjà coupé : la reprise la plus proche
+            t = min((x for ab in keep for x in ab), key=lambda x: abs(x - ins["forced_t"]))
+            t = t if abs(t - ins["forced_t"]) <= 6 else None
         if t is None or any(abs(t - p["t"]) < 1.0 for p in pts) \
-                or any(w["t0"] - 0.05 < t < w["t1"] + 0.05 for w in words):
+                or (not ins.get("exact") and any(w["t0"] - 0.05 < t < w["t1"] + 0.05 for w in words)):
             log.warning("mot-clé : point d'insertion %.2f s refusé (sur un mot ou déjà pris)", ins["forced_t"])
             ins["refused"] = True
             continue
