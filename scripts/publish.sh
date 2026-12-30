@@ -52,6 +52,7 @@ if [ -s output/montage-shorts-vertical.mp4 ]; then
   MBV=$(( $(stat -c %s "output/$SNAME") / 1048576 )); [ "$MBV" -gt "$MB" ] && MB=$MBV
 fi
 # miniature YouTube (faite avec le montage, sans demande d'IA en plus) : à côté de la vidéo
+[ -s output/prompt-miniature.txt ] && EXTRA+=("output/prompt-miniature.txt")   # 🖼 prompt à coller dans Gemini
 MINI=""
 if [ -s output/miniature.jpg ]; then
   MINI="A-PUBLIER-montage-${BASE:-video}-MINIATURE.jpg"; cp output/miniature.jpg "output/$MINI"; EXTRA+=("output/$MINI")

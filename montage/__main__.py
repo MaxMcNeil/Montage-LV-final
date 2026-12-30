@@ -1078,8 +1078,7 @@ def main(argv=None) -> int:
     qc += _controle_final(outd, f"{plan.get('title') or ''} — " + " ".join(s_["text"] for s_ in sents)[:300], paroles_, exclus_, ai)
     # 10) miniature YouTube : texte et moment fort tirés du MÊME plan IA (aucune demande en plus) — jamais bloquant
     try:
-        vert = info.get("out_orient") == "v" or opts.get("deux_formats") == "oui"
-        plan["_miniature_note"] = _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand, vert)
+        plan["_miniature_note"] = _prompt_miniature(outd, plan, sents, lang, ai)
     except Exception as e:  # noqa: BLE001
         log.warning("miniature impossible : %s", e)
         plan["_miniature_note"] = f"⚠ miniature non faite ({type(e).__name__})"
@@ -1111,80 +1110,14 @@ def _controle_final(outd, sujet, paroles, exclus, ai) -> list:
         return []
 
 
-def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand, vertical=False) -> str:
-    """Miniature : toi au moment le plus fort (sauf en arabe) + image du sujet + texte du plan. Zéro requête IA."""
-    from PIL import Image
-    from . import miniature as MI
-    wd = work / "miniature"
-    wd.mkdir(parents=True, exist_ok=True)
-    text = plan.get("miniature") or ""
-    if not text:   # IA muette sur ce champ : l'accroche ou le titre, raccourcis (jamais de demande en plus)
-        base = plan.get("hook") or plan.get("title") or ""
-        text = " ".join(base.split()[:5])
-    # moments où te prendre : PENDANT TES SILENCES (bouche fermée, tu regardes la caméra), d'abord juste après ta
-    # phrase la plus forte (choix de l'IA) et tes phrases clés, puis les autres silences ; la meilleure image
-    # (de face + regard caméra + nette) l'emporte. Aucun silence assez long : en dernier recours, pendant les phrases.
-    def _silence_apres(i):
-        if 0 <= i < len(sents) - 1:
-            a_, b_ = sents[i]["t1"], sents[i + 1]["t0"]
-            if b_ - a_ >= 0.45:
-                return [a_ + (b_ - a_) * k for k in (0.4, 0.7)]
-        return []
-    times = []
-    s_ = plan.get("miniature_s")
-    prio = ([s_] if isinstance(s_, int) else []) + [k for k in (plan.get("emphasis") or {}) if isinstance(k, int)][:6]
-    for i in prio:
-        times += _silence_apres(i) + _silence_apres(i - 1)
-    autres = [i for i in range(len(sents) - 1) if sents[i + 1]["t0"] - sents[i]["t1"] >= 0.45 and i not in prio]
-    for i in autres[:: max(1, len(autres) // 8)][:8]:
-        times += _silence_apres(i)
-    if len(times) < 4 and sents:   # parle sans pause : pendant les phrases, faute de mieux
-        if isinstance(s_, int) and 0 <= s_ < len(sents):
-            a_, b_ = sents[s_]["t0"], sents[s_]["t1"]
-            times += [a_ + (b_ - a_) * k / 6 for k in range(1, 6)]
-        times += [sents[i]["t0"] + 0.6 for i in range(0, len(sents), max(1, len(sents) // 6))]
-    by_id = {x["id"]: x for x in att}
-    subject = None
-    # image du sujet : le passage choc (vidéo jointe / commentée), sinon ta photo jointe, sinon rien
-    cands = []
-    if opener:
-        x_ = by_id.get(opener.get("attachment"))
-        if x_ and opener.get("clip"):
-            cands.append((Path(x_["path"]), sum(opener["clip"]) / 2))
-        elif opener.get("video"):
-            cands.append((Path(opener["video"]), 3.0))
-    if com_info and com_info.get("video"):
-        x_ = next((x for x in att if x["name"] == com_info["video"]), None)
-        if x_:
-            cands.append((Path(x_["path"]), min(5.0, (x_.get("duration") or 10) / 3)))
-    for p_, t_ in cands:
-        f_ = MI._frame(p_, t_, wd / "sujet.jpg")
-        if f_:
-            subject = Image.open(f_).convert("RGB")
-            break
-    if subject is None:
-        img = next((x for x in att if x["kind"] == "image" and not x["name"].lower().startswith("moi")), None)
-        if img:
-            try:
-                subject = Image.open(img["path"]).convert("RGB")
-            except OSError:
-                subject = None
-    pays_txt = " ".join([plan.get("title") or "", plan.get("hook") or ""] + [str(x.get("text", "")) for x in (sents or []) if isinstance(x, dict)])
-    # 👤 vidéo commentée où quelqu'un parle : c'est SON visage sur la miniature, pas le tien (30/12/2026)
-    vid_ = None
-    if com_info and com_info.get("video"):
-        vid_ = next((x["path"] for x in att if x["name"] == com_info["video"]), None)
-    vedettes = [MI.visage_sujet(vid_, com_info.get("plages") or [], wd, k) if vid_ else None for k in (0, 1)]
-    note = MI.make(outd / "miniature.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), pays_txt=pays_txt, vedette=vedettes[0])
-    log.info("Miniature : %s", note)
-    if vertical:   # une version verticale existe (elle part en direct vertical) : 2e miniature 16:9, propre au direct
-        try:
-            nv = MI.make(outd / "miniature-direct.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), fmt="direct", pays_txt=pays_txt, vedette=vedettes[1])
-        except Exception as e:  # noqa: BLE001 - jamais bloquant
-            nv = f"⚠ miniature du direct non faite ({type(e).__name__})"
-        log.info("Miniature : %s", nv)
-        note += " · " + nv
-    return note
+def _prompt_miniature(outd, plan, sents, lang, ai) -> str:
+    """Plus d'image créée ici (30/12/2026) : prompt-miniature.txt, à coller dans Gemini / ChatGPT / Grok."""
+    from .prompt_miniature import fabriquer
+    dit = " ".join(x["text"] for x in sents)
+    titre = str(plan.get("title") or " ".join(dit.split()[:12]))
+    r = fabriquer(lambda q: ai.json(q), titre, f"{plan.get('description') or plan.get('hook') or ''}\nCe qui est dit : {dit[:2800]}", lang == "ar")
+    (outd / "prompt-miniature.txt").write_text(r["texte"], encoding="utf-8")
+    return "à faire : copie le prompt de « prompt-miniature.txt » dans Gemini, puis pose l'image dans YouTube Studio"
 
 
 def _search_detail(res: dict, soc_clips: list) -> str:
@@ -2109,7 +2042,7 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
             L.append("**Podcast** : oui\n")
     if plan.get("_miniature_note"):
         L.append(f"**Miniature** : {plan['_miniature_note']}"
-                 + ("" if plan["_miniature_note"].startswith("⚠") else " → fichier « …-MINIATURE.jpg » à côté de la vidéo")
+                
                  + "\n")
     if plan.get("chapters"):
         L.append("**Chapitres** (à coller dans la description) :\n```")
