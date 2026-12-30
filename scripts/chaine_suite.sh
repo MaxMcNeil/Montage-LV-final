@@ -55,6 +55,7 @@ if [ "$MODE" = "publier" ]; then
   [ -s "$F" ] || err "Aucune vidéo rendue"
   MB=$(( $(stat -c %s "$F") / 1048576 ))
   if head -1 output/PLAN.md 2>/dev/null | grep -q "✅"; then VERDICT="✅ prêt à publier"; else VERDICT="⚠ à vérifier (voir PLAN.md)"; fi
+  if [ -s output/bloque.flag ]; then VERDICT="🛑 PUBLICATION BLOQUÉE (voir le détail)"; fi
   # nom simple (sans accents ni espaces) : utilisable tel quel dans un lien de téléchargement
   SAFE=$(python3 -c 'import re,sys,unicodedata as u;t=u.normalize("NFKD",sys.argv[1]).encode("ascii","ignore").decode();print(re.sub(r"[^A-Za-z0-9._-]+","_",t).strip("_")[:50] or "video")' "${BASE:-video}")
   # nom qui dit le format : impossible de confondre avec la copie verticale faite seulement pour les Shorts
@@ -94,7 +95,7 @@ if [ "$MODE" = "publier" ]; then
     rclone rmdirs "$REMOTE:chaine" --leave-root -q 2>/dev/null || true
   fi
 
-  { echo "## $VERDICT"; echo; echo "🔗 **Chaîne \`$CHAINE_ID\`** — montage terminé ($(date -u +%d/%m/%Y)). Release supprimée automatiquement après 2 jours."
+  { echo "## $VERDICT"; echo; cat output/controle.md 2>/dev/null; echo; echo "🔗 **Chaîne \`$CHAINE_ID\`** — montage terminé ($(date -u +%d/%m/%Y)). Release supprimée automatiquement après 2 jours."
     if [ -s output/deux-formats.flag ] && [ "$SNAME" != "$NAME" ]; then
       echo; echo "🎬 **Tes 2 vidéos à publier : \`$NAME\` (horizontale) et \`$SNAME\` (verticale)**"
     else
