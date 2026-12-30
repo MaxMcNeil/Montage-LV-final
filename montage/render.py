@@ -61,6 +61,9 @@ class Ctx:
         # vidéo VERTICALE montée en HORIZONTAL (format forcé) : toi en entier au centre, sur ton fond flouté teinté
         # (jamais de gros plan recadré et flou sur la tête)
         self.pillar = orient == "h" and self.sh > self.sw * 1.05
+        # vidéo HORIZONTALE montée en VERTICAL : ton cadre est pris directement dans TA vidéo (tête entière + épaules), plus
+        # jamais dans l'image déjà agrandie 1,8 × (visage géant coupé, flou, yeux « vampire » — 30/12/2026)
+        self.large = orient == "v" and self.sw > self.sh * 1.2
         self._n = 0
         self.decor = None   # chaîne fond vert : {"bg", "decor", "period"} → logo qui tourne derrière toi (plans pleins)
 
@@ -113,8 +116,29 @@ class Ctx:
         y = int(clamp(self.face["cy"] * SH - H * 0.42, 0, SH - H))
         return f"scale={SW}:{SH}:flags=bicubic,crop={W}:{H}:{x}:{y},setsar=1"
 
+    def carte_chain(self) -> str:
+        """Image de travail d'un plan qui te montre dans un cadre : ta vidéo entière si elle est horizontale en montage
+        vertical, sinon le plein cadre habituel."""
+        return f"scale={self.sw}:{self.sh}:flags=bicubic,setsar=1" if self.large else self.full_chain(1.0)
+
+    def _carte_large(self, cw: int, ch: int) -> tuple[int, int, int, int]:
+        """Fenêtre (l, h, x, y) dans ta vidéo : tête entière (front, barbe) sur ~60 % de la hauteur, jamais agrandie de
+        plus de 1,25 × quand la vidéo le permet."""
+        r = cw / ch
+        tete = float(self.face.get("fh") or 0.3) * 1.5 * self.sh
+        hh = clamp(max(tete / 0.60, ch / 1.25), 0.3 * self.sh, self.sh)
+        ww = hh * r
+        if ww > self.sw:
+            ww, hh = float(self.sw), self.sw / r
+        ww, hh = int(ww) // 2 * 2, int(hh) // 2 * 2
+        return (ww, hh, int(clamp(self.face["cx"] * self.sw - ww / 2, 0, self.sw - ww)),
+                int(clamp(self.face["cy"] * self.sh - hh * 0.44, 0, self.sh - hh)))
+
     def card_crop(self, cw: int, ch: int) -> str:
         """Recadrage (dans l'image plein cadre) pour le cadre arrondi : visage centré, proportions du cadre."""
+        if self.large:
+            ww, hh, x, y = self._carte_large(cw, ch)
+            return f"crop={ww}:{hh}:{x}:{y},scale={cw}:{ch}:flags=lanczos,setsar=1"
         W, H = self.W, self.H
         lo, span = 0.0, float(W)          # zone de l'image où se trouve ta vidéo
         if self.pillar:                   # vertical en horizontal : le cadre ne prend que ta vidéo (pas le fond flou)
@@ -294,7 +318,7 @@ def _render_full_cam(seg, ctx: Ctx, out: Path):
     P = C.SHADOW_PAD
     lay = card_layers(cw, ch, ctx.work / "layers")
     g = Graph()
-    _talk(g, ctx, seg.atoms, lambda at: ctx.full_chain(1.0))
+    _talk(g, ctx, seg.atoms, lambda at: ctx.carte_chain())
     tdur = seg.dur + 1
     im_mask = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", lay["mask"])
     im_under = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", lay["under"])
@@ -319,7 +343,7 @@ def render_split(seg, ctx: Ctx, out: Path):
     lay = card_layers(cw, ch, ctx.work / "layers")
     panel = seg.panel["v"]["asset"]
     g = Graph()
-    _talk(g, ctx, seg.atoms, lambda at: ctx.full_chain(1.0))
+    _talk(g, ctx, seg.atoms, lambda at: ctx.carte_chain())
     tdur = D + 1
     im_mask = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", lay["mask"])
     im_under = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", lay["under"])
@@ -400,7 +424,7 @@ def render_split(seg, ctx: Ctx, out: Path):
         g.add("[cplain]nullsink")
         g.add("[comp]null[x2]")
     else:
-        g.add(f"[cplain]{norm}[pl]")
+        g.add(f"[cplain]{ctx._frame_chain(1.0) + ',' if ctx.large else ''}{norm}[pl]")
         g.add(f"[comp]format=yuva420p,{','.join(fx)}[ca]")
         g.add(f"[pl][ca]overlay=x=0:y=0:shortest=1,{norm}[x2]")
     g.add(f"[x2]tpad=stop_mode=clone:stop_duration=1,{ctx.ass_tail(seg.out0)}[out]")
@@ -431,9 +455,10 @@ def _fit_panel(panel: dict, px: int, py: int, pw: int, ph: int, work: Path):
     return out, px + (pw - (nw - 2 * pk)) // 2 - pk, py + (ph - (nh - 2 * pk)) // 2 - pk
 
 
-def freeze(ctx: Ctx, t: float, out: Path) -> Path:
+def freeze(ctx: Ctx, t: float, out: Path, carte: bool = False) -> Path:
+    """Image fixe de toi à l'instant t (carte=True : pour ton cadre, voir Ctx.carte_chain)."""
     t = max(0.0, min(t, ctx.info["duration"] - 0.05))
-    if ctx.decor:   # même image que le plan plein (logo derrière toi), pour un fondu sans saut
+    if ctx.decor and not (carte and ctx.large):   # même image que le plan plein (logo derrière toi), pour un fondu sans saut
         try:
             d = ctx.decor
             run(["ffmpeg", "-y", "-ss", f"{t:.4f}", "-i", ctx.src, "-ss", f"{t:.4f}", "-i", d["matte"],
@@ -442,7 +467,7 @@ def freeze(ctx: Ctx, t: float, out: Path) -> Path:
             return out
         except Exception as e:  # noqa: BLE001
             log.warning("image fixe avec décor impossible (%s) : sans décor", str(e)[-200:])
-    run(["ffmpeg", "-y", "-ss", f"{t:.4f}", "-i", ctx.src, "-frames:v", "1", "-vf", ctx.full_chain(1.0), out])
+    run(["ffmpeg", "-y", "-ss", f"{t:.4f}", "-i", ctx.src, "-frames:v", "1", "-vf", ctx.carte_chain() if carte else ctx.full_chain(1.0), out])
     return out
 
 
@@ -466,7 +491,7 @@ def listen_clip(ctx: Ctx, t: float, out: Path, dur: float = 0.0) -> Path | None:
     try:
         from .ecoute import build
         e = _ecoute(ctx)
-        return build(ctx, e.pick(dur, t), dur, out)
+        return build(ctx, e.pick(dur, t), dur, out, chaine=ctx.carte_chain)
     except Exception as e:  # noqa: BLE001
         log.warning("toi qui écoutes impossible (%s) → image fixe bouche fermée", str(e)[-200:])
         return None
@@ -477,7 +502,7 @@ def listen_still(ctx: Ctx, t: float, out: Path) -> Path | None:
     try:
         from .ecoute import best_frame
         tb = best_frame(_ecoute(ctx).data(), t)
-        return freeze(ctx, tb, out) if tb is not None else None
+        return freeze(ctx, tb, out, carte=True) if tb is not None else None
     except Exception as e:  # noqa: BLE001
         log.warning("image bouche fermée impossible (%s)", str(e)[-200:])
         return None
@@ -614,6 +639,8 @@ def render_insert(seg, ctx: Ctx, out: Path, prev_t: float, next_t: float, k: int
     pb = freeze(ctx, next_t, ctx.work / f"freeze_{k}_b.png")
     listen = listen_clip(ctx, prev_t, ctx.work / f"listen_{k}.mp4", N / FPS + 1)
     still = None if listen else listen_still(ctx, prev_t, ctx.work / f"freeze_{k}_ecoute.png")
+    if ctx.large and still is None:      # ton cadre est pris dans ta vidéo entière : même image de repli
+        still = freeze(ctx, prev_t, ctx.work / f"freeze_{k}_carte.png", carte=True)
     if opener:   # ouverture choc : jamais en plein écran — toi visible à côté, sinon extrait réduit sur ton fond
         for mode in ("cadre", "simple"):
             try:
