@@ -866,7 +866,7 @@ def monter(data: dict, src: Path, info: dict, words: list, sents: list, att_dir:
     # bruits sans parole (chaise, souris, porte, moto…) : les mots étirés par-dessus sont recalés, le bruit saute
     from .parole import caler_mots, fiables, zones_vides
     caler_mots(words, fiables(words, zones_vides(src)))
-    from .keywords import find_occurrences
+    from .keywords import find_occurrences, instant_annonce, vraies_annonces
     video, inserts, oublies = None, [], []
     if str(data.get("mode") or "") != "document":
         from .util import probe
@@ -879,9 +879,10 @@ def monter(data: dict, src: Path, info: dict, words: list, sents: list, att_dir:
             raise SystemExit(f"Short : la vidéo commentée « {data.get('video')} » est introuvable (montage-joints).")
         video = Path(x["path"])
         passages = sorted(data.get("passages") or [], key=lambda p: float(p["start"]))
-        for o, p, _ in attribuer(find_occurrences(words), words, passages):
+        for o, p, _ in attribuer(vraies_annonces(find_occurrences(words), words, [], len(passages)), words, passages):
             if p is not None:
-                inserts.append((float(words[o["w1"]]["t1"]) + 0.15, float(p["start"]), float(p["end"])))
+                t = float(words[o["w1"]]["t1"]) + 0.15 if o["short"] else instant_annonce(words, [], o)[0]
+                inserts.append((t, float(p["start"]), float(p["end"])))
         oublies = len(passages) - len(inserts)
     outd.mkdir(parents=True, exist_ok=True)
     final = outd / "montage-final.mp4"

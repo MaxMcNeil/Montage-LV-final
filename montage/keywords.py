@@ -9,7 +9,7 @@ un passage de ta (tes) vidéo(s) jointe(s) est inséré juste après, dans ton s
 
 Fiabilité :
 - détection sur la transcription mot à mot, phrase EXACTE (une formule voisine ne déclenche rien) ;
-- point d'insertion = le premier vrai silence (confirmé par le son) dans les 8 s qui suivent la phrase ;
+- point d'insertion = le premier vrai silence (confirmé par le son) dans les 4 s qui suivent la phrase ;
 - le passage est choisi par l'IA d'après ce que tu dis AVANT et APRÈS l'annonce, en lisant la transcription des
   vidéos jointes ; puis une 2e lecture indépendante VÉRIFIE la cohérence (et fait rechoisir si besoin) ;
 - coupe sur des phrases complètes ; deux annonces n'utilisent pas le même passage ;
@@ -54,14 +54,17 @@ _RAW = {
     "hören sie sich das an": "hören Sie sich das an", "ouçam isto": "ouçam isto", "ouçam isso": "ouçam isso",
     # arabe (écrit avec ou sans hamza / alif final : la transcription varie)
     "اسمعوا هذا": "اسمعوا هذا", "اسمعو هذا": "اسمعوا هذا", "اسمعوا هذه": "اسمعوا هذه",
+    "اسمع هذا": "اسمعوا هذا", "اسمع هذه": "اسمعوا هذه", "اسمعوا لهذا": "اسمعوا هذا", "استمعوا هذا": "اسمعوا هذا",
+    "استمعوا لهذا": "اسمعوا هذا", "استمعوا الى هذا": "اسمعوا هذا", "استمع الى هذا": "اسمعوا هذا", "اسمعوا معي هذا": "اسمعوا هذا",
     "اسمعوا هذا الكلام": "اسمعوا هذا الكلام", "اسمعوا ماذا يقول": "اسمعوا ماذا يقول",
     "اسمعوا ماذا تقول": "اسمعوا ماذا تقول", "اسمعوا ماذا يقولون": "اسمعوا ماذا يقولون",
     "اسمعوا ما يقول": "اسمعوا ما يقول", "اسمعوا ما تقول": "اسمعوا ما تقول", "اسمعوا ما يقولون": "اسمعوا ما يقولون",
     "اسمعوا ما يقوله": "اسمعوا ما يقوله", "اسمعوا ما تقوله": "اسمعوا ما تقوله",
 }
-SHORT_END = {"ca", "this", "questo", "qua", "qui", "هذا", "هذه", "esto", "an", "isto", "isso"}
+SHORT_END = {"ca", "this", "questo", "qua", "qui", "هذا", "هذه", "esto", "an", "isto", "isso", "لهذا"}
 PHRASES = {tuple(_kn(k)): v for k, v in _RAW.items()}
-MAX_WAIT = 8.0      # « écoutez ce qu'il dit (à propos de…) » : la pause peut venir un peu plus loin
+MAX_WAIT = 4.0      # « écoutez ce qu'il dit (à propos de…) » : la pause peut venir un peu plus loin (30/12 : 8 s → 4 s,
+                    # au-delà l'extrait tombait une ou deux phrases après l'annonce)
 MAX_WAIT_CA = 1.2   # « écoutez ça » : la pause suit tout de suite (sinon « écoutez ça va… » n est pas une annonce)
 PUNCT = __import__("re").compile(r"[,;:.!?…]['\"»”)]*$")
 
@@ -113,6 +116,33 @@ def pause_after(words: list, sil: list, k_end: int, max_wait: float = MAX_WAIT) 
             x, y = a, b
         return q((x + y) / 2)
     return None
+
+
+def instant_annonce(words: list, sil: list, o: dict) -> tuple[float, bool]:
+    """(instant, franche) de l'extrait annoncé en o : TOUT DE SUITE après l'annonce (30/12/2026). Avant, on attendait jusqu'à
+    12 s un silence, sinon la fin de la phrase : l'extrait tombait plusieurs phrases plus tard. « ça / هذا » : silence dans
+    les 1,5 s ; « ce qu'il dit… » : dans les 3,5 s (le nom peut suivre). Sinon le plus grand blanc entre deux des 4 mots qui
+    suivent ; en dernier recours pile entre l'annonce et le mot suivant (ta vidéo est en pause là : rien n'est perdu)."""
+    k0 = o["w1"]
+    t = pause_after(words, sil, k0, 1.5 if o.get("short") else 3.5)
+    if t is not None:
+        return t, True
+    if k0 + 1 >= len(words):
+        return q(words[k0]["t1"] + 0.2), True
+    trous = [(words[k + 1]["t0"] - words[k]["t1"], -k) for k in range(k0, min(k0 + (1 if o.get("short") else 4), len(words) - 1))]
+    g, k = max(trous)
+    k = -k if g >= 0.12 else k0
+    return q((words[k]["t1"] + words[k + 1]["t0"]) / 2), False
+
+
+def vraies_annonces(occ: list, words: list, sil: list, n_passages: int) -> list:
+    """Plus d'annonces que de passages : celles que tu enchaînes sans respirer (« écoutez ça va changer ») sont retirées
+    d'abord — sinon elles prennent la place des vraies et décalent tous les extraits suivants."""
+    trop = len(occ) - n_passages
+    if trop <= 0:
+        return occ
+    faibles = [i for i, o in enumerate(occ) if not instant_annonce(words, sil, o)[1]][:trop]
+    return [o for i, o in enumerate(occ) if i not in faibles]
 
 
 def _ctx(words: list, k0: int, k1: int, before: int = 90, after: int = 45) -> tuple[str, str]:
