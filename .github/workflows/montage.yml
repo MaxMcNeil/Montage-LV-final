@@ -154,6 +154,7 @@ jobs:
     needs: tri
     if: needs.tri.outputs.go == '1'
     outputs:
+      bloque: ${{ steps.publi.outputs.bloque }}
       chaine_id: ${{ github.event.client_payload.chaine_id }}
       video_url: ${{ steps.pubc.outputs.video_url || steps.pub.outputs.video_url }}
       video_id: ${{ steps.pubc.outputs.video_id || steps.pub.outputs.video_id }}
@@ -508,10 +509,17 @@ jobs:
         # VERTICALE → direct tout de suite sur la chaîne de sa langue ; HORIZONTALE → Première au pic d'audience (≤ 48 h),
         # avec miniature, fiche, mots-clés, catégorie, langue. Jamais bloquant : le montage est déjà publié.
         if: success() && steps.fetch.outputs.skip != '1'
+        id: publi
         continue-on-error: true
         env:
           PUBLI_TOKEN: ${{ secrets.PUBLI_TOKEN }}
         run: |
+          if [ -s output/bloque.flag ]; then
+            echo "bloque=1" >> "$GITHUB_OUTPUT"
+            { cat output/controle.md; echo; echo "La vidéo est prête dans la release du résultat. Si tu l'as regardée et qu'elle est bonne, publie-la quand même avec cette ligne Termux :"; echo '```'
+              echo "gh api repos/${{ github.repository_owner }}/liveYOUTUBE-AUTO/dispatches -f event_type=video-programmee -f 'client_payload[source]=Montage' -f 'client_payload[depot]=${{ github.repository }}' -f 'client_payload[tag]=${CHAINE_ID:+out-chaine-$CHAINE_ID}' && echo Publication lancée"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           ls output/A-PUBLIER-*-HORIZONTAL.mp4 output/A-PUBLIER-*-VERTICAL.mp4 >/dev/null 2>&1 || ls output/A-PUBLIER-*.mp4 >/dev/null 2>&1 || { echo "Aucune vidéo à publier : rien à lancer."; exit 0; }
           [ -n "$PUBLI_TOKEN" ] || { echo "::warning::Secret PUBLI_TOKEN absent dans Montage-LV-final : rien n'est publié automatiquement (lance « Publication automatique » dans liveYOUTUBE-AUTO)."; exit 0; }
           curl -fsS -X POST -H "Authorization: Bearer $PUBLI_TOKEN" -H "Accept: application/vnd.github+json" \
@@ -551,6 +559,17 @@ jobs:
 
   # 🔗 CHAÎNE : job séparé et léger. S'il échoue (jeton, réseau…), « Re-run failed jobs » ne refait QUE ce lancement,
   # pas le montage. Le dossier montage-joints n'est vidé qu'ici, une fois les Shorts lancés.
+  controle-final:
+    name: 🛑 Contrôle final — publication bloquée
+    needs: montage
+    if: needs.montage.outputs.bloque == '1'      # ce job passe au rouge pour que GitHub te prévienne ; le montage, lui, est gardé
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "::error::Le contrôle final a trouvé un défaut dans la vidéo : elle n'est PAS partie sur YouTube. Détail et ligne Termux pour publier quand même : résumé de ce run."
+          exit 1
+
   chaine-shorts:
     name: 🔗 Chaîne — lancer les Shorts
     needs: montage

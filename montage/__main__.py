@@ -218,7 +218,10 @@ def main(argv=None) -> int:
                                                           if opts.get("mode") == "commentaire" else [])
     court = SC.est_short(liste[:1]) if opts.get("mode") == "commentaire" else None
     if court:
-        return SC.monter(court, src, info, words, sents, Path(a.attachments), lang, outd, work, doc_json.parent / "pages")
+        rc = SC.monter(court, src, info, words, sents, Path(a.attachments), lang, outd, work, doc_json.parent / "pages")
+        yt_ = court.get("youtube") or {}
+        _controle_final(outd, f"{yt_.get('titre') or ''} — " + " ".join(s_["text"] for s_ in sents)[:400], [], [], None)
+        return rc
 
     # 1b) chaîne : logo, nom, couleurs de l'habillage (dossier chaines/) — jamais bloquant
     brand = {"notes": []}
@@ -1068,6 +1071,11 @@ def main(argv=None) -> int:
             log.warning("pack d'animations impossible : %s", e)
             brand.setdefault("notes", []).append(f"⚠ pack d'animations impossible ({type(e).__name__}) : vidéo normale gardée")
     brand["why"] = chaine_why
+    # 9b) contrôle final : l'IA regarde la vidéo terminée ; un défaut prouvé bloque la publication automatique
+    from .timeline import out_time as _ot
+    paroles_ = [(t_, t_ + w_["t1"] - w_["t0"], w_["w"]) for w_ in words for t_ in [_ot(segs, w_["t0"])] if t_ is not None]
+    exclus_ = [(s_.out0, s_.out0 + s_.dur) for s_ in segs if s_.kind == "insert"]
+    qc += _controle_final(outd, f"{plan.get('title') or ''} — " + " ".join(s_["text"] for s_ in sents)[:300], paroles_, exclus_, ai)
     # 10) miniature YouTube : texte et moment fort tirés du MÊME plan IA (aucune demande en plus) — jamais bloquant
     try:
         vert = info.get("out_orient") == "v" or opts.get("deux_formats") == "oui"
@@ -1078,6 +1086,29 @@ def main(argv=None) -> int:
     write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, chap_times, ai, lot_info, qc, pause_stats,
                  kw_info, rythme_info, brand=brand, press_info=press_info, voice_info=voice_info, audio_note=audio_note)
     return 0
+
+
+def _controle_final(outd, sujet, paroles, exclus, ai) -> list:
+    """Lignes de contrôle qualité ; écrit controle.md et, si un défaut est prouvé, bloque.flag. Jamais bloquant pour le montage."""
+    if os.environ.get("CONTROLE_FINAL", "oui") == "non":
+        return []
+    try:
+        from . import controle_final as CF
+        ai = ai or AI()
+        r = CF.controler(lambda q, img: ai.json(q, image=("image/jpeg", img)), outd / "montage-final.mp4", sujet, paroles, exclus)
+        vv = outd / "montage-shorts-vertical.mp4"
+        if vv.exists():
+            r["bloquants"] += [f"version verticale : écran vide de {tc(a)} à {tc(b)}" for a, b in CF.ecrans_vides(vv, exclus)]
+        txt = "\n".join(CF.texte(r))
+        log.info("%s", txt)
+        (outd / "controle.md").write_text(txt + "\n", encoding="utf-8")
+        if r["bloquants"]:
+            (outd / "bloque.flag").write_text("; ".join(r["bloquants"]), encoding="utf-8")
+        return ([(False, "🛑 publication automatique bloquée : " + x) for x in r["bloquants"]]
+                or [(True, f"contrôle final : {r['vues']} images regardées par l'IA, rien d'anormal")])
+    except Exception as e:  # noqa: BLE001
+        log.warning("contrôle final impossible : %s", e)
+        return []
 
 
 def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand, vertical=False) -> str:

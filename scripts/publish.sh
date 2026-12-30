@@ -34,6 +34,7 @@ TAG_OUT="${TAG_OUT:-out-montage}"   # essai lancé sur une branche : out-montage
 MB=$(( $(stat -c %s "$F") / 1048576 ))
 # verdict du contrôle qualité (1re ligne de PLAN.md) : affiché dans le titre du résultat et l'état de ta release
 if head -1 output/PLAN.md 2>/dev/null | grep -q "✅"; then VERDICT="✅ prêt à publier"; else VERDICT="⚠ à vérifier (voir PLAN.md)"; fi
+if [ -s output/bloque.flag ]; then VERDICT="🛑 PUBLICATION BLOQUÉE (voir le détail)"; fi
 FMT=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 output/montage-final.mp4 2>/dev/null \
       | awk -F, '{print ($1 >= $2) ? "HORIZONTAL" : "VERTICAL"}')
 NAME="A-PUBLIER-montage-${BASE:-video}-${FMT:-video}.mp4"
@@ -109,7 +110,7 @@ if [ "$MB" -lt "${RELEASE_MAX_MB:-1900}" ]; then
   for t in $(gh release list --repo "$REPO" --limit 100 --json tagName -q '.[].tagName' | grep -Fx "$TAG_OUT" || true); do
     gh release delete "$t" --repo "$REPO" -y --cleanup-tag || true
   done
-  { echo "## $VERDICT"; echo; echo "🎬 **Ton dernier montage** ($(date -u +%d/%m/%Y)) — remplacé à chaque nouveau montage."
+  { echo "## $VERDICT"; echo; cat output/controle.md 2>/dev/null; echo; echo "🎬 **Ton dernier montage** ($(date -u +%d/%m/%Y)) — remplacé à chaque nouveau montage."
     [ ${#OU[@]} -gt 0 ] && { echo; echo "Copie aussi sur ${OU[0]}."; }
     echo; echo "**Nouveau montage** : Releases → *Draft a new release* → tag \`montage-001\`, \`montage-002\`… → joins ta vidéo (+ photos, vidéos) → *Publish*."; echo; echo "---"; echo;
     head -c 120000 output/PLAN.md; } > /tmp/notes.md
