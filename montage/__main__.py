@@ -1138,11 +1138,16 @@ def _miniature(outd, work, plan, sents, lang, src, att, opener, com_info, brand,
             except OSError:
                 subject = None
     pays_txt = " ".join([plan.get("title") or "", plan.get("hook") or ""] + [str(x.get("text", "")) for x in (sents or []) if isinstance(x, dict)])
-    note = MI.make(outd / "miniature.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), pays_txt=pays_txt)
+    # 👤 vidéo commentée où quelqu'un parle : c'est SON visage sur la miniature, pas le tien (30/12/2026)
+    vid_ = None
+    if com_info and com_info.get("video"):
+        vid_ = next((x["path"] for x in att if x["name"] == com_info["video"]), None)
+    vedettes = [MI.visage_sujet(vid_, com_info.get("plages") or [], wd, k) if vid_ else None for k in (0, 1)]
+    note = MI.make(outd / "miniature.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), pays_txt=pays_txt, vedette=vedettes[0])
     log.info("Miniature : %s", note)
     if vertical:   # une version verticale existe (elle part en direct vertical) : 2e miniature 16:9, propre au direct
         try:
-            nv = MI.make(outd / "miniature-direct.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), fmt="direct", pays_txt=pays_txt)
+            nv = MI.make(outd / "miniature-direct.jpg", wd, lang, text, src, times, subject, brand.get("logo_img"), fmt="direct", pays_txt=pays_txt, vedette=vedettes[1])
         except Exception as e:  # noqa: BLE001 - jamais bloquant
             nv = f"⚠ miniature du direct non faite ({type(e).__name__})"
         log.info("Miniature : %s", nv)

@@ -242,6 +242,8 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
             asset["attachment"], asset["clip"] = x["id"], (a, b)
             asset["_com"] = True
         return asset
+    info["plages"] = [(float(p["start"]), float(p["end"])) for p in list(data.get("ouvertures") or []) + list(data["passages"])
+                      if p.get("start") is not None and p.get("end") is not None]      # miniature : la personne qui parle
     # 1 à 3 ouvertures choc (du plus fort au moins fort, choisies par le prompteur selon le contenu), enchaînées au
     # tout début, dans cet ordre ; ancienne liste (une seule « ouverture ») acceptée
     ouvs = ouvertures_sans_doublon(ai, data)

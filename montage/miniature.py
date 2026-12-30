@@ -186,10 +186,10 @@ def _cover(im: Image.Image, w: int, h: int) -> Image.Image:
 SANS_LIVE = re.compile(r"(?i)\b(?:live|lives|maintenant|now|en\s+direct|direct|in\s+diretta|diretta)\b|(?:مباشرة?|الآن|لايف)|[●🔴]")
 
 
-def _text(d: ImageDraw.ImageDraw, text: str, box, rtl_ok: bool, center: bool = False, max_lines: int = 3) -> None:
+def _text(d: ImageDraw.ImageDraw, text: str, box, rtl_ok: bool, center: bool = False, max_lines: int = 3, taille: int = 160) -> None:
     x0, y0, bw, bh = box
     text = text if has_rtl(text) else text.upper()
-    for size in range(160, 34, -4):
+    for size in range(taille, 34, -4):
         f = _font("sans", size, True, text)
         lines = wrap(d, text, f, bw)
         large = max((d.textlength(_shape(ln), font=f, **_kw(ln)) for ln in lines), default=0)   # un mot seul peut déborder
@@ -205,8 +205,79 @@ def _text(d: ImageDraw.ImageDraw, text: str, box, rtl_ok: bool, center: bool = F
         y += size * 1.08
 
 
+def visage_sujet(video, plages: list, work: Path, rang: int = 0, n: int = 40):
+    """La PERSONNE de la vidéo commentée (30/12/2026 : « remplacer ma photo par le visage de la dame ») : la meilleure
+    image où l'on voit son visage — entier, grand, net, de face, yeux ouverts. Une vraie image de la vidéo, jamais
+    retouchée ni redessinée. Renvoie (image, (x, y, l, h) du visage) ou None s'il n'y a pas de visage fiable."""
+    try:
+        import cv2
+        from .cadrage import _detecteur
+        voir, cap = _detecteur(), cv2.VideoCapture(str(video))
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30
+        duree = (cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0) / fps
+        plages = [(max(0.0, a), min(duree, b)) for a, b in plages if b - a > 0.3 and a < duree] or [(0.0, duree)]
+        total, vus = sum(b - a for a, b in plages), []
+        for a, b in plages:
+            for k in range(max(3, int(n * (b - a) / total))):
+                t = a + (b - a) * (k + 0.5) / max(3, int(n * (b - a) / total))
+                cap.set(cv2.CAP_PROP_POS_MSEC, 1000 * t)
+                ok, im = cap.read()
+                if not ok:
+                    continue
+                H_, W_ = im.shape[:2]
+                f = voir(im)
+                if not f:
+                    continue
+                x, y, l, h = max(f, key=lambda v: v[2] * v[3])[:4]
+                if l < 0.12 * W_ or l < 90 or x < 0.01 * W_ or x + l > 0.99 * W_ or y + h > 1.02 * H_:
+                    continue                                    # trop petit, ou visage coupé par le bord
+                g = cv2.cvtColor(im[int(max(0, y)):int(y + h), int(max(0, x)):int(x + l)], cv2.COLOR_BGR2GRAY)
+                g = cv2.resize(g, (200, max(8, int(200 * g.shape[0] / max(1, g.shape[1])))))
+                net = float(cv2.Laplacian(g, cv2.CV_64F).var())
+                yeux = _yeux_ouverts(im)
+                if yeux is not None and yeux < 0.25:
+                    continue                                    # yeux fermés
+                centre = 1.0 - abs((x + l / 2) / W_ - 0.5) * 2
+                vus.append((min(net, 400) / 400 + 1.2 * (yeux if yeux is not None else 0.5) + 0.8 * centre + 1.2 * min(1.0, l / (0.45 * W_)), t, im, (x, y, l, h)))
+        cap.release()
+        if len(vus) < 2:
+            return None
+        vus.sort(key=lambda v: -v[0])
+        pris = [vus[0]] + [v for v in vus[1:] if abs(v[1] - vus[0][1]) > 1.5]      # direct : une autre image
+        _, t, im, box = pris[min(rang, len(pris) - 1)]
+        log.info("miniature : visage de la vidéo commentée à %.1f s", t)
+        return Image.fromarray(im[:, :, ::-1].copy()), box
+    except Exception as e:  # noqa: BLE001 - jamais bloquant
+        log.warning("miniature : visage de la vidéo commentée non trouvé (%s)", str(e)[:120])
+        return None
+
+
+_LM = [None]
+
+
+def _yeux_ouverts(im) -> float | None:
+    """1 = yeux grands ouverts et regard droit, 0 = fermés (MediaPipe) ; None si la mesure est indisponible."""
+    try:
+        import mediapipe as mp
+        from mediapipe.tasks import python as P
+        from mediapipe.tasks.python import vision as V
+        if _LM[0] is None:
+            m = Path(__file__).resolve().parent.parent / "models" / "face_landmarker.task"
+            _LM[0] = V.FaceLandmarker.create_from_options(V.FaceLandmarkerOptions(
+                base_options=P.BaseOptions(model_asset_path=str(m)), output_face_blendshapes=True, num_faces=1))
+        r = _LM[0].detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=im[:, :, ::-1].copy()))
+        if not r.face_blendshapes:
+            return None
+        b = {c.category_name: c.score for c in r.face_blendshapes[0]}
+        cote = max(b.get(f"eyeLook{d}{c}", 0) for d in ("In", "Out", "Up", "Down") for c in ("Left", "Right"))
+        return 1.0 - max(b.get("eyeBlinkLeft", 0), b.get("eyeBlinkRight", 0)) - 0.6 * cote      # regard caméra d'abord
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_times: list,
-         subject: Image.Image | None, logo: Image.Image | None, fmt: str = "h", pays_txt: str = "") -> str:
+         subject: Image.Image | None, logo: Image.Image | None, fmt: str = "h", pays_txt: str = "",
+         vedette: tuple | None = None) -> str:
     """Fabrique la miniature 1280×720 : fmt « h » (première / vidéo) ou « direct » (direct vertical : autre image de toi,
     toi à gauche, bandeau EN DIRECT). Renvoie une phrase pour PLAN.md (⚠ si rien fait)."""
     live = fmt == "direct"
@@ -218,7 +289,21 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
     if subject is not None:
         canvas.paste(_cover(subject, W, H).filter(ImageFilter.GaussianBlur(1.2)), (0, 0))
     me = None
-    if lang != "ar" and src is not None:
+    if vedette is not None:                                     # la personne de la vidéo commentée, à la place de ta photo
+        im, (x, y, w, h) = vedette
+        canvas.paste(_cover(im.crop((int(max(0, x - 0.3 * w)), int(max(0, y - 0.2 * h)), int(min(im.width, x + 1.3 * w)),
+                                     int(min(im.height, y + 1.2 * h)))), W, H).filter(ImageFilter.GaussianBlur(26)), (0, 0))
+        ch = min(im.height, int(h * 1.42))
+        cw = min(im.width, int(ch * 0.94))
+        if cw * H / ch < 0.47 * W:                                # vidéo étroite (téléphone) : plus près du visage, jamais une bande
+            ch = int(min(im.height, max(1.18 * h, cw * H / (0.47 * W))))
+        l_ = int(max(0, min(im.width - cw, x + w / 2 - cw / 2)))
+        t_ = int(max(0, min(im.height - ch, y + h * 0.47 - ch / 2)))
+        me = im.crop((l_, t_, l_ + cw, t_ + ch))
+        me = me.resize((int(me.width * H / me.height), H), Image.LANCZOS)
+        me = me.filter(ImageFilter.UnsharpMask(radius=2.2, percent=70, threshold=2))
+        subject = im
+    elif lang != "ar" and src is not None:
         f, box = _best_me(src, me_times, work, rank=1 if live else 0)
         if f is not None:
             im = Image.open(f).convert("RGB")
@@ -237,11 +322,11 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
     sd = ImageDraw.Draw(shade)
     for xx in range(W):
         k = xx / W if not (rtl or left_me) else 1 - xx / W
-        sd.line([(xx, 0), (xx, H)], fill=int(215 - 120 * k) if subject is not None else 0)
+        sd.line([(xx, 0), (xx, H)], fill=int((235 - 175 * k) if vedette is not None else (215 - 120 * k)) if subject is not None else 0)
     canvas = Image.composite(Image.new("RGB", (W, H), (5, 8, 18)), canvas, shade)
     text_box = (60, 70, W - 120, H - 140)
     if me is not None:
-        mw = min(me.width, int(W * 0.5))
+        mw = min(me.width, int(W * (0.56 if vedette is not None else 0.5)))
         me = me.crop(((me.width - mw) // 2, 0, (me.width - mw) // 2 + mw, H))
         m = Image.new("L", (mw, H), 255)
         md = ImageDraw.Draw(m)
@@ -281,10 +366,12 @@ def make(out_path: Path, work: Path, lang: str, text: str, src: Path | None, me_
     if top > 24:
         x0_, y0, bw, bh = text_box
         text_box = (x0_, max(y0, top), bw, y0 + bh - max(y0, top))
-    _text(d, text, text_box, rtl)
+    _text(d, text, text_box, rtl, taille=212 if vedette is not None else 160)
     canvas.save(out_path, "JPEG", quality=92)
     if out_path.stat().st_size > 1_900_000:                    # YouTube refuse les miniatures de plus de 2 Mo
         canvas.save(out_path, "JPEG", quality=82)
+    if vedette is not None:
+        return f"miniature {'du DIRECT ' if live else ''}1280×720 (visage de la vidéo commentée, à la place de ta photo) — texte « {text} »"
     who = ("toi + " if me is not None else "") + (f"drapeau {'+'.join(drap)} + " if drap else "")
     what = "image du sujet" if subject is not None else "fond uni"
     note = f"miniature {'du DIRECT ' if live else ''}1280×720 ({who}{what}) — texte « {text} »"

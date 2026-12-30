@@ -151,7 +151,7 @@ class Ecoute:
             return out
 
 
-def build(ctx, pieces: list, dur: float, out: Path, flou: bool = True) -> Path | None:
+def build(ctx, pieces: list, dur: float, out: Path, flou: bool = True, chaine=None) -> Path | None:
     """Enchaîne les moments (en avant, ralentis, fondus) en une vidéo d'au moins `dur` s, cadrée comme toi."""
     if not pieces:
         return None
@@ -161,7 +161,7 @@ def build(ctx, pieces: list, dur: float, out: Path, flou: bool = True) -> Path |
         args += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(ctx.src)]
         L = (b - a) / SLOW
         lens.append(L)
-        filt.append(f"[{k}:v]setpts=(PTS-STARTPTS)/{SLOW},fps={FPS},{ctx.full_chain(1.0)},format=yuv420p,"
+        filt.append(f"[{k}:v]setpts=(PTS-STARTPTS)/{SLOW},fps={FPS},{chaine() if chaine else ctx.full_chain(1.0)},format=yuv420p,"
                     f"settb=1/{FPS},trim=duration={L:.3f},setpts=PTS-STARTPTS[p{k}]")
     cur, acc = "p0", lens[0]
     for k in range(1, len(pieces)):
