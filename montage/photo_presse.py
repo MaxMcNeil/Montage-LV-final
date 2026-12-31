@@ -217,7 +217,41 @@ def _sans_visage(path: Path, q: str = "", titre: str = "") -> bool | None:
     return not j.get("visage") and j.get("meme_sujet") is not False
 
 
-def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
+def visage_net(path: Path) -> bool:
+    """Un vrai visage, assez grand, se voit sur la photo (jamais une personne de dos, coupée au cou ou perdue au loin)."""
+    try:
+        import cv2
+        from .cadrage import _detecteur
+        im = cv2.imread(str(path))
+        f = _detecteur()(im)
+        return bool(len(f)) and max(float(x[2]) for x in f) / im.shape[1] >= 0.045
+    except Exception as e:  # noqa: BLE001 - mesure impossible : l'IA reste seule juge
+        log.info("  visage non mesuré (%s)", str(e)[:60])
+        return True
+
+
+def _meme_personne(qui: str, role: str, vu: str, fiche: str, page: str = "") -> bool:
+    """HOMONYMES (31/12/2026 : « Alex Jones », l'animateur américain, illustré par Alex Jones, la présentatrice de la BBC). Le nom ne
+    suffit pas : la personne de la photo doit être CELLE dont tu parles (métier, pays, sexe, époque, affaire). Doute = refus."""
+    dernier = _n(_sans_accent(qui)).split()[-1:] or [""]
+    passages = " ".join(t for t in TEXTE if dernier[0] and dernier[0] in _n(_sans_accent(t)))[:900]
+    try:
+        j = VERIF.json(f"Une vidéo d'actualité parle de « {qui} »" + (f", présenté comme : {role}" if role else "") + f". Ce qu'elle en dit : « {passages or SUJET[:500]} ».\n"
+                       f"Une photo montre : « {vu} » — {fiche or 'sans autre précision'}" + (f" ; page d'où vient la photo : « {page[:160]} »" if page else "") + ".\n"
+                       "Plusieurs personnes connues portent souvent le même nom. Est-ce LA MÊME personne ? Compare le métier, le pays, le sexe (accords "
+                       "masculin / féminin du texte), l'époque et l'affaire. Une seule contradiction, ou un doute : false.\n"
+                       "Réponds en JSON : {\"de_qui_parle_la_video\": \"…\", \"qui_est_sur_la_photo\": \"…\", \"homonymes_connus\": [], "
+                       "\"meme_personne\": true|false, \"certitude\": 0-100}")
+        ok = isinstance(j, dict) and j.get("meme_personne") is True and float(j.get("certitude") or 0) >= 80
+        if not ok:
+            log.info("  photo refusée pour « %s » : HOMONYME ou doute (la vidéo parle de « %s », la photo montre « %s »)", qui,
+                     str((j or {}).get("de_qui_parle_la_video") or "?")[:90], str((j or {}).get("qui_est_sur_la_photo") or vu)[:90])
+        return ok
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _vue_par_ia(path: Path, qui: str, role: str, page: str = "") -> bool | None:
     """IDENTIFICATION À L'AVEUGLE : l'IA dit QUI est sur la photo SANS qu'on lui souffle le nom attendu (sinon elle
     confirme n'importe quoi). La photo n'est gardée que si le nom qu'elle donne est celui de la personne citée, avec
     certitude. Personne inconnue du grand public, autre personne, doute, IA indisponible → photo refusée (jamais le
@@ -230,9 +264,9 @@ def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
                        "l'image. Si tu ne reconnais pas ce visage avec certitude comme celui d'une personnalité publique "
                        "précise, mets un nom vide — ne devine JAMAIS. Dis aussi si c'est une vraie photographie (pas un "
                        "dessin, un jouet, un mème, un montage). Réponds en JSON : {\"nom_latin\": \"…\", \"nom_arabe\": "
-                       "\"…\", \"certitude\": 0-100, \"photo_reelle\": true|false, \"autre_personnalite_dominante\": "
+                       "\"…\", \"fiche\": \"sexe, métier, pays de cette personne\", \"certitude\": 0-100, \"photo_reelle\": true|false, \"autre_personnalite_dominante\": "
                        "true|false}",
-                       image=("image/jpeg", Path(path).read_bytes()), media_key="photo-id|" + __import__("hashlib").md5(Path(path).read_bytes()).hexdigest())
+                       image=("image/jpeg", Path(path).read_bytes()), media_key="photo-id2|" + __import__("hashlib").md5(Path(path).read_bytes()).hexdigest())
     except Exception:  # noqa: BLE001
         return None
     if not isinstance(j, dict):
@@ -244,11 +278,14 @@ def _vue_par_ia(path: Path, qui: str, role: str) -> bool | None:
         cert = 0.0
     ok = (bool(vu) and cert >= 70 and j.get("photo_reelle") is not False and not j.get("autre_personnalite_dominante")
           and any(_memes_noms(qui, x) for x in (j.get("nom_latin") or "", j.get("nom_arabe") or "") if x))
+    if ok and not _meme_personne(qui, role, vu, str(j.get("fiche") or "")[:160], page):
+        return False
     log.info("  photo %s pour « %s » : l'IA y voit « %s » (certitude %s)", "GARDÉE" if ok else "refusée", qui,
              vu or "personne de connu", int(cert))
     return ok
 
 
+TEXTE: list = []          # toutes tes phrases (branchées par __main__) : elles disent de QUI tu parles, en cas d'homonyme
 SUJET = ""                # début de ce que tu dis (branché par __main__) : l'IA vérifie que la photo parle bien de CE sujet
 PERSONNES: set = set()   # noms de personnes connus par le plan du montage (normalisés) — branché par __main__
 _EST_P: dict = {}
@@ -313,7 +350,10 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
         vus["ia"] += 1
         if not personne:       # lieu / fait / objet : jamais un visage non vérifié ; IA indisponible = pas de photo
             return _sans_visage(dest, q, titre) is True
-        return _vue_par_ia(dest, q, role) is True    # IA indisponible ou doute = REFUS (sécurité juridique)
+        if not visage_net(dest):
+            log.info("  photo refusée pour « %s » : aucun visage net", q)
+            return False
+        return _vue_par_ia(dest, q, role, titre) is True    # IA indisponible ou doute = REFUS (sécurité juridique)
 
     def par_images():
         recherche = f"{q} {role}".strip() if personne and role else q

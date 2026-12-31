@@ -4,6 +4,8 @@ Palette sobre et lisible pour un public de 40 ans et plus : bleu nuit, crème, o
 Tout se règle ici (une seule source de vérité)."""
 from __future__ import annotations
 
+import re
+
 import os
 import shutil
 import subprocess
@@ -104,19 +106,30 @@ def fam(kind: str, lang: str) -> str:
 
 # --- textes fixes par langue (le reste est écrit par l'IA, dans la langue de la vidéo) -------------------------
 UI = {
-    "fr": {"source": "Source", "photo": "Photo", "outro": "Merci de votre attention", "sub": "Abonnez-vous pour ne rien manquer",
+    "fr": {"source": "Source", "photo": "Photo", "outro": "Le silence arrange toujours quelqu'un. Pas vous.", "sub": "S'ABONNER",
            "translated": "Traduction", "chapter": "Partie"},
-    "en": {"source": "Source", "photo": "Photo", "outro": "Thank you for watching", "sub": "Subscribe so you don't miss anything",
+    "en": {"source": "Source", "photo": "Photo", "outro": "Silence always suits someone. Not you.", "sub": "SUBSCRIBE",
            "translated": "Translation", "chapter": "Part"},
-    "it": {"source": "Fonte", "photo": "Foto", "outro": "Grazie per l'attenzione", "sub": "Iscriviti per non perdere nulla",
+    "it": {"source": "Fonte", "photo": "Foto", "outro": "Il silenzio fa sempre comodo a qualcuno. Non a voi.", "sub": "ISCRIVITI",
            "translated": "Traduzione", "chapter": "Parte"},
-    "ar": {"source": "المصدر", "photo": "صورة", "outro": "شكراً على المتابعة", "sub": "اشترك حتى لا يفوتك شيء",
+    "ar": {"source": "المصدر", "photo": "صورة", "outro": "السكوت دائماً يخدم أحداً… لكن ليس أنتم", "sub": "اشترك الآن",
            "translated": "ترجمة", "chapter": "الجزء"},
-    "es": {"source": "Fuente", "photo": "Foto", "outro": "Gracias por su atención", "sub": "Suscríbase para no perderse nada",
+    "es": {"source": "Fuente", "photo": "Foto", "outro": "El silencio siempre le conviene a alguien. A ustedes no.", "sub": "SUSCRIBIRSE",
            "translated": "Traducción", "chapter": "Parte"},
-    "de": {"source": "Quelle", "photo": "Foto", "outro": "Danke fürs Zuschauen", "sub": "Abonnieren, um nichts zu verpassen",
+    "de": {"source": "Quelle", "photo": "Foto", "outro": "Schweigen nützt immer jemandem. Nicht Ihnen.", "sub": "ABONNIEREN",
            "translated": "Übersetzung", "chapter": "Teil"},
 }
+
+
+# politesse de fin de JT et mendicité : jamais à l'écran (le bouton suffit)
+FIN_FADE = re.compile(r"\b(merci|abonne\w*|suscr\w+|iscriv\w+|grazie|gracias|danke|thank\w*|subscri\w+|abonnier\w*|like[rz]?|partage\w*|au revoir|"
+                      r"à bientôt|bonne (?:soirée|journée))\b|شكر|اشترك|تابعون|إلى اللقاء", re.I)
+
+
+def fin_forte(texte: str, lang: str) -> str:
+    """Phrase de la carte de fin : celle de l'IA si elle est forte et courte, sinon celle de la chaîne."""
+    t = re.sub(r"\s+", " ", str(texte or "")).strip(" \"«»")
+    return t if 3 <= len(t.split()) <= 12 and len(t) <= 80 and not FIN_FADE.search(t) else ui(lang, "outro")
 
 
 def ui(lang: str, key: str) -> str:

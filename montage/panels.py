@@ -99,11 +99,17 @@ def fit(d, text: str, kind: str, maxw: int, maxh: int, start: int, minimum: int,
     for size in range(start, minimum - 1, -2):
         f = _font(kind, size, True, text)
         lines = wrap(d, text, f, maxw)
-        if len(lines) <= max_lines and len(lines) * size * spacing <= maxh:
+        # un mot plus large que la carte ne se coupe pas : police plus petite (31/12/2026 : « Montesquieu » coupé des deux côtés)
+        if len(lines) <= max_lines and len(lines) * size * spacing <= maxh and all(tw(d, x, f) <= maxw for x in lines):
             return f, lines, size
+    size = minimum
+    while size > 18 and any(tw(d, w, _font(kind, size, True, text)) > maxw for w in text.split()):
+        size -= 2                                              # mot interminable : encore plus petit, jamais coupé
+    minimum = size
     f = _font(kind, minimum, True, text)
-    lines = wrap(d, text, f, maxw)[:max_lines]
-    if lines:
+    toutes = wrap(d, text, f, maxw)
+    lines = toutes[:max_lines]
+    if lines and len(toutes) > max_lines:
         el = "…" if not _manque(getattr(f, "path", ""), "…") else "..."   # polices arabes : pas de « … » → carré
         lines[-1] = lines[-1].rstrip(" ,.;:") + el
     return f, lines, minimum
@@ -113,8 +119,12 @@ def draw_lines(d, lines, f, size, box, fill, align="left", spacing=1.18, valign=
     x0, y0, w, h = box
     total = len(lines) * size * spacing
     y = y0 if valign == "top" else (y0 + (h - total) / 2 if valign == "middle" else y0 + h - total)
+    f0 = f
     for ln in lines:
-        lw = tw(d, ln, f)
+        lw, f = tw(d, ln, f0), f0
+        if lw > w + 1 and hasattr(f0, "font_variant"):       # dernier garde-fou, pour TOUTES les cartes : la ligne est réduite, jamais coupée
+            f = f0.font_variant(size=max(12, int(f0.size * w / lw)))
+            lw = tw(d, ln, f)
         rtl = has_rtl(ln)
         al = "right" if (rtl and align == "left") else align
         x = x0 if al == "left" else (x0 + w - lw if al == "right" else x0 + (w - lw) / 2)
@@ -161,6 +171,36 @@ def _cover(img: Image.Image, w: int, h: int, anchor_y: float = 0.35) -> Image.Im
     x = (nw - w) // 2
     y = int((nh - h) * anchor_y)
     return img.crop((x, y, x + w, y + h))
+
+
+def cadrer_visage(img: Image.Image, w: int, h: int) -> Image.Image:
+    """Photo d'une PERSONNE : le visage entier, en haut au milieu du cadre (31/12/2026 : tête coupée, on ne voyait qu'une robe).
+    Photo en pied → on se rapproche ; deux personnes → les deux visages. Aucun visage mesuré → cadrage habituel, sans couper le haut."""
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    try:
+        import numpy as np
+        from .cadrage import _detecteur
+        f = [tuple(float(v) for v in x[:4]) for x in _detecteur()(np.asarray(img)[:, :, ::-1].copy())]
+    except Exception:  # noqa: BLE001
+        f = []
+    if not f:
+        return _cover(img, w, h, 0.0 if img.height > img.width else 0.15)
+    g = max(x[2] for x in f)
+    f = [x for x in f if x[2] >= 0.6 * g]
+    if len(f) > 2:                                             # foule : la personne au premier plan
+        f = [max(f, key=lambda x: x[2])]
+    x0, y0 = min(x[0] for x in f), min(x[1] for x in f)
+    x1, y1 = max(x[0] + x[2] for x in f), max(x[1] + x[3] for x in f)
+    r, W, H = w / h, img.width, img.height
+    # fenêtre : tête + épaules ; assez large pour rester nette, jamais plus grande que la photo
+    cw = max((x1 - x0) + 1.9 * g, ((y1 - y0) + 1.5 * g) * r, min(W, 0.36 * w))
+    cw = min(cw, W, H * r)
+    ch = cw / r
+    cx, haut = (x0 + x1) / 2, y0 - max(0.45 * g, 0.16 * ch)
+    if haut + ch < y1 + 0.2 * g:
+        haut = y1 + 0.2 * g - ch
+    x, y = min(max(0, cx - cw / 2), W - cw), min(max(0, haut), H - ch)
+    return img.crop((int(x), int(y), int(x + cw), int(y + ch))).resize((w, h), Image.LANCZOS)
 
 
 def utile(img: Image.Image, zone=None) -> Image.Image:
@@ -227,12 +267,12 @@ def render_panel(kind: str, pw: int, ph: int, data: dict, out: Path, name: str) 
     label, sub, credit = data.get("label", ""), data.get("sublabel", ""), data.get("credit", "")
     photo = None
     hole = None
-    if kind == "outro":   # carte de fin : logo animé (lent zoom) + merci + abonnez-vous, sur bleu nuit
+    if kind == "outro":   # carte de fin : logo animé + UNE phrase forte sur le sujet + bouton « S'ABONNER », sur bleu nuit
         logo = data.get("logo")
         m = 56
         if logo is not None:
-            ls = int(min(pw * 0.40, ph * 0.40))
-            hole = ((pw - ls) // 2, int(ph * 0.08), ls, ls)
+            ls = int(min(pw * 0.30, ph * 0.30))
+            hole = ((pw - ls) // 2, int(ph * 0.05), ls, ls)
             im, d = _base(pw, ph, C.NAVY, hole=hole, hole_r=ls // 2)   # fenêtre ronde : aucun carré visible
             ty = hole[1] + ls + 30
             lg = logo.convert("RGBA").copy()
@@ -242,21 +282,33 @@ def render_panel(kind: str, pw: int, ph: int, data: dict, out: Path, name: str) 
         else:
             im, d = _base(pw, ph, C.NAVY)
             ty = int(ph * 0.18)
-        avail = ph - ty - 40
-        f, lines, size = fit(d, data.get("text", ""), "serif", pw - 2 * m, int(avail * 0.58), 92, 44, 3, 1.12)
-        y_end = draw_lines(d, lines, f, size, (P + m, P + ty, pw - 2 * m, int(avail * 0.58)), C.CREAM, align="center",
-                           spacing=1.12, valign="middle")
-        d.rectangle((P + pw / 2 - 60, y_end + 18, P + pw / 2 + 60, y_end + 23), fill=C.GOLD)
+        bh = int(ph * 0.125)                                     # bouton rouge, comme sur YouTube : compris sans être lu
+        by = ph - int(ph * 0.07) - bh
+        avail = by - ty - int(ph * 0.05)
+        f, lines, size = fit(d, data.get("text", ""), "serif", pw - 2 * m, avail, 100, 44, 4, 1.12)
+        draw_lines(d, lines, f, size, (P + m, P + ty, pw - 2 * m, avail), C.CREAM, align="center", spacing=1.12, valign="middle")
         if sub:
-            f2, l2, s2 = fit(d, sub, "sans", pw - 2 * m, int(avail * 0.3), 50, 32, 2)
-            draw_lines(d, l2, f2, s2, (P + m, y_end + 44, pw - 2 * m, int(avail * 0.3)), C.GOLD_HI, align="center")
+            fb, lb, sb = fit(d, sub, "sans", int(pw * 0.62), int(bh * 0.62), int(bh * 0.5), 24, 1)
+            lw, cl = tw(d, lb[0], fb), int(bh * 0.42)
+            bw = int(lw + cl + bh * 1.05)
+            bx = P + (pw - bw) // 2
+            d.rounded_rectangle((bx, P + by, bx + bw, P + by + bh), bh // 2, fill=(214, 20, 24))
+            rtl = has_rtl(sub)
+            tx = bx + int(bh * 0.38) + (0 if rtl else cl + int(bh * 0.2))
+            draw_lines(d, lb, fb, sb, (tx, P + by + (bh - sb * 1.18) / 2 - sb * (0.24 if rtl else 0.05), lw + 4, sb * 1.2), (255, 255, 255))
+            kx, ky = (bx + bw - int(bh * 0.4) - cl if rtl else bx + int(bh * 0.4)), P + by + (bh - cl) / 2       # cloche dessinée
+            b_ = (255, 255, 255)
+            d.pieslice((kx + cl * .14, ky, kx + cl * .86, ky + cl * .8), 180, 360, fill=b_)
+            d.rectangle((kx + cl * .14, ky + cl * .38, kx + cl * .86, ky + cl * .74), fill=b_)
+            d.rounded_rectangle((kx, ky + cl * .70, kx + cl, ky + cl * .82), 3, fill=b_)
+            d.ellipse((kx + cl * .38, ky + cl * .80, kx + cl * .62, ky + cl * 1.02), fill=b_)
     elif kind == "figure":
         im, d = _base(pw, ph, C.NAVY)
         m = 64
         f, lines, size = fit(d, data.get("text", ""), "serif", pw - 2 * m, int(ph * 0.48), 190, 60, 3, 1.08)
         y_end = draw_lines(d, lines, f, size, (P + m, P + int(ph * 0.16), pw - 2 * m, int(ph * 0.48)), C.GOLD,
                            align="center", spacing=1.08, valign="middle")
-        y_end += int(size * 0.22)   # le filet passe SOUS les chiffres (jamais à travers)
+        y_end += int(size * (0.45 if has_rtl(data.get("text", "")) else 0.22))   # le filet passe SOUS les chiffres (jamais à travers)
         d.rectangle((P + pw / 2 - 60, y_end + 26, P + pw / 2 + 60, y_end + 31), fill=C.GOLD)
         if label:
             f2, l2, s2 = fit(d, label, "sans", pw - 2 * m, int(ph * 0.2), 52, 36, 2)
@@ -361,7 +413,7 @@ def render_panel(kind: str, pw: int, ph: int, data: dict, out: Path, name: str) 
             if (not portrait) and (ratio > hr * 1.9 or ratio < hr / 1.9 or kind == "attachment" and data.get("contain")):
                 photo = _contain_on_blur(img, hw, hh)
             else:
-                photo = _cover(img, hw, hh, 0.22 if portrait else 0.4)
+                photo = cadrer_visage(img, hw, hh) if portrait else _cover(img, hw, hh, 0.4)
     frame = out / f"{name}_frame.png"
     im.save(frame)
     ph_path = None

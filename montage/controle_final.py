@@ -4,6 +4,7 @@ Même fichier dans Push-overlay (scripts/lib/controle_final.py) et Montage-LV-fi
 BLOQUE la publication automatique seulement si c'est sûr :
   • écran vide (noir ou uni) pendant 3 s ou plus — mesuré, sans IA ;
   • page d'erreur, cookies, « vidéo indisponible », captcha affichés à l'écran ;
+  • photo légendée d'un nom qui montre manifestement QUELQU'UN D'AUTRE (homme / femme, autre métier, visage absent) ;
   • image d'un AUTRE pays ou d'une AUTRE affaire que ce qui est dit (texte, logo ou drapeau lisible qui le prouve).
 Deux regards : un 1er passage sur des planches de 9 images, puis chaque image suspecte est revue seule, en grand, par une
 2e question indépendante. Doute = la vidéo part. IA indisponible = la vidéo part aussi (c'est écrit dans le plan).
@@ -26,11 +27,14 @@ Ce que dit la voix au moment de chaque image :
 Signale UNIQUEMENT les images où il y a un vrai problème, visible et prouvé :
 - "autre_sujet" : un texte, un logo, un bandeau ou un drapeau lisible montre un AUTRE pays, d'autres responsables ou une autre
   affaire que ce qui est dit (ex. : la voix parle d'Oman, l'image montre une conférence de presse du ministère indien) ;
-- "erreur" : page d'erreur, bannière de cookies, « vidéo indisponible », captcha, page qui n'a pas chargé.
+- "erreur" : page d'erreur, bannière de cookies, « vidéo indisponible », captcha, page qui n'a pas chargé ;
+- "mauvaise_personne" : une photo LÉGENDÉE d'un nom et d'une fonction montre manifestement quelqu'un d'autre : une femme pour un homme (ou
+  l'inverse), un métier ou une époque incompatibles, ou aucun visage visible (tête coupée) ;
+- "texte_coupe" : un titre, un nom ou un chiffre de l'habillage est coupé au bord (lettres manquantes) — pas les textes dans la vidéo commentée.
 Ce n'est PAS un problème : un pays cité par la voix, une carte ou un titre animé, une image d'ambiance sans texte, le présentateur,
 une personne que tu ne connais pas, la vidéo commentée qui passe dans un cadre, une image sombre ou une transition. Dans le doute,
 ne signale rien. Aucun problème = liste vide.
-Réponds en JSON : {{"problemes": [{{"image": numéro, "type": "autre_sujet"|"erreur", "lu": "texte lu dans l'image", "pourquoi": "une phrase"}}]}}"""
+Réponds en JSON : {{"problemes": [{{"image": numéro, "type": "autre_sujet"|"erreur"|"mauvaise_personne"|"texte_coupe", "lu": "texte lu dans l'image", "pourquoi": "une phrase"}}]}}"""
 
 SEULE = """Regarde cette image, tirée d'une vidéo d'actualité dont le sujet est « {sujet} ». À ce moment la voix dit : « {dit} ».
 Réponds sans chercher à trouver un défaut :
@@ -38,7 +42,10 @@ Réponds sans chercher à trouver un défaut :
 3) "erreur" : est-ce une page d'erreur, une bannière de cookies, un captcha ou une vidéo indisponible ?
 4) "hors_sujet" : l'image illustre-t-elle clairement un AUTRE pays ou une AUTRE affaire que ce que dit la voix, preuve lisible à
 l'appui ? Un pays ou une personne cités par la voix, une carte animée, une image d'ambiance = false. Doute = false.
-JSON : {{"lu": "", "pays_montres": [], "erreur": true|false, "hors_sujet": true|false, "certitude": 0-100, "pourquoi": "une phrase"}}"""
+5) "mauvaise_personne" : une photo légendée d'un nom et d'une fonction montre-t-elle à coup sûr quelqu'un d'autre (sexe, métier ou époque
+incompatibles avec la légende et la voix) ou une personne sans visage visible ? Tu ne reconnais simplement pas la personne = false.
+6) "texte_coupe" : un titre, nom ou chiffre de l'habillage a-t-il des lettres coupées au bord ? (pas les textes de la vidéo commentée)
+JSON : {{"lu": "", "pays_montres": [], "erreur": true|false, "hors_sujet": true|false, "mauvaise_personne": true|false, "texte_coupe": true|false, "certitude": 0-100, "pourquoi": "une phrase"}}"""
 
 
 def _hms(t: float) -> str:
@@ -119,7 +126,7 @@ def controler(demander, video, sujet: str, paroles=(), exclus=(), travail=None) 
                     k = int(x.get("image")) - 1
                 except (TypeError, ValueError, AttributeError):
                     continue
-                if 0 <= k < len(tt) and x.get("type") in ("autre_sujet", "erreur"):
+                if 0 <= k < len(tt) and x.get("type") in ("autre_sujet", "erreur", "mauvaise_personne", "texte_coupe"):
                     suspects.append((tt[k], x))
         if muettes:
             res["notes"].append(f"{muettes} image(s) non contrôlée(s) : IA indisponible")
@@ -133,8 +140,12 @@ def controler(demander, video, sujet: str, paroles=(), exclus=(), travail=None) 
             except (TypeError, ValueError):
                 c = 0
             quoi = str(j.get("pourquoi") or x.get("pourquoi") or "")[:160]
-            if c >= SUR and (j.get("erreur") is True or j.get("hors_sujet") is True):
-                res["bloquants"].append(f"{_hms(t)} — {'page d’erreur à l’écran' if j.get('erreur') is True else 'image hors sujet'} : {quoi}")
+            defaut = next((n for k, n in (("erreur", "page d’erreur à l’écran"), ("mauvaise_personne", "photo de la mauvaise personne"),
+                                          ("hors_sujet", "image hors sujet")) if j.get(k) is True), "")
+            if c >= SUR and not defaut and j.get("texte_coupe") is True:   # signalé, ne bloque pas (carte en train de glisser)
+                res["notes"].append(f"{_hms(t)} — texte coupé au bord : {quoi}")
+            elif c >= SUR and defaut:
+                res["bloquants"].append(f"{_hms(t)} — {defaut} : {quoi}")
             else:
                 res["notes"].append(f"{_hms(t)} — à regarder si tu veux : {str(x.get('pourquoi') or '')[:160]} (pas confirmé, ne bloque pas)")
     return res
