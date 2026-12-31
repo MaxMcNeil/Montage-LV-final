@@ -84,7 +84,9 @@ Décide :
    Liste vide si rien ne s'y prête vraiment.
 7. "emphasis" : pour les phrases clés, 1 à 3 mots à mettre en couleur dans les sous-titres :
    [{{"s": numéro, "words": ["mot", "mot"]}}] (une vingtaine au maximum).
-8. "outro" : une courte phrase de fin (max 8 mots) qui remercie et invite à s'abonner, dans le ton de la chaîne.
+8. "outro" : la phrase écrite en grand à la toute fin, à côté du bouton « s'abonner » : 4 à 10 mots, tirée du SUJET de cette vidéo, qui laisse la
+   colère ou une question en tête et donne envie de voir la suite (ex. pour des médicaments refusés : « Et si c'était votre mari, sur ce lit ? »).
+   INTERDIT : merci, au revoir, abonnez-vous, likez, partagez. Aucune accusation présentée comme un fait, aucun nom de personne.
 
 Réponds en JSON : {{"hook", "title", "description", "miniature", "miniature_s", "tags", "hashtags", "chapters", "visuals", "inserts", "press", "emphasis", "outro"}}."""
 

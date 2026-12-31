@@ -265,6 +265,7 @@ def main(argv=None) -> int:
     preparer(ai, lang, " ".join(s_["text"] for s_ in sents))
     from . import photo_presse as _pp
     _pp.SUJET = " ".join(s_["text"] for s_ in sents)[:600]
+    _pp.TEXTE = [s_["text"] for s_ in sents]      # pour savoir de QUI tu parles (homonymes)
     _pp.VERIF = ai          # l'IA regarde chaque photo de personne avant qu'elle entre au montage
     att = list_attachments(Path(a.attachments))
     cuts = {}
@@ -347,6 +348,8 @@ def main(argv=None) -> int:
                 img = wiki_image(_pp.nom_seul(v["query"], v.get("label") or "") if kind == "person" else v["query"], wl, work / "web" / f"wiki_{n}",
                                  role=(v.get("sublabel") or "") if kind == "person" else "",
                                  personne=True if kind == "person" else None)
+                if not img and kind != "person" and v.get("label") and _nrm(v["label"]) != _nrm(v["query"]):
+                    img = wiki_image(v["label"], wl, work / "web" / f"wiki_{n}b")      # le nom de l'affaire seul : plus d'articles trouvés
                 if not img and kind == "person":
                     # AUCUNE photo vérifiée de cette personne (inconnue du grand public, doute, IA indisponible) :
                     # une carte nom + fonction à la place — jamais le visage de quelqu'un d'autre
@@ -723,11 +726,9 @@ def main(argv=None) -> int:
             if brand.get("end_src"):   # transparence du logo gardée (sinon carré blanc autour)
                 from PIL import Image as _Im
                 lg_ = _Im.open(brand["end_src"]).convert("RGBA")
-            l1_, l2_ = plan.get("outro") or C.ui(lang, "outro"), C.ui(lang, "sub")
-            if norm(l2_.split()[0])[:5] and norm(l2_.split()[0])[:5] in norm(l1_):
-                l2_ = ""   # « abonnez-vous » déjà dans la phrase de fin : pas de répétition
+            l1_, l2_ = C.fin_forte(plan.get("outro"), lang), C.ui(lang, "sub")
             outro_v = {"kind": "outro", "s0": len(sents) - 1, "s1": len(sents) - 1, "trigger": "", "priority": 0,
-                       "label": plan.get("outro") or C.ui(lang, "outro"), "source": "carte de fin",
+                       "label": l1_, "source": "carte de fin",
                        "asset": render_panel("outro", pw, ph, {"text": l1_, "sublabel": l2_, "logo": lg_},
                                              pdir, "outro")}
         except Exception as e:  # noqa: BLE001 - repli : bandeau de fin texte
@@ -867,7 +868,7 @@ def main(argv=None) -> int:
         outro_t = [s_.out0 for s_ in segs if s_.kind == "split" and s_.panel and s_.panel["v"] is outro_v][:1] \
             if outro_v is not None and outro_v.get("placed") else []
         if opts["fin"] != "non" and not outro_t:   # repli : bandeau texte (la carte n'a pas pu être placée)
-            sub.outro(total, plan.get("outro") or C.ui(lang, "outro"), C.ui(lang, "sub"),
+            sub.outro(total, C.fin_forte(plan.get("outro"), lang), C.ui(lang, "sub"),
                       logo=bool(brand.get("end_src")) and o_ == "h" and main_)
             if main_:
                 try:
