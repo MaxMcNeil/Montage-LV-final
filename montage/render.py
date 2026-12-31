@@ -375,11 +375,16 @@ def render_split(seg, ctx: Ctx, out: Path):
     im_frame = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", panel["frame"])
     if panel.get("photo") and panel.get("hole"):
         hx, hy, hw, hh = panel["hole"]
-        im_photo = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", panel["photo"])
-        tf = max(1, N)
-        zx = "iw/2-(iw/zoom/2)" if seg.side == "left" else "(iw-iw/zoom)*0.35"
-        g.add(f"[{im_photo}:v]zoompan=z='1.0+0.085*on/{tf}':x='{zx}':y='ih/2-(ih/zoom/2)':d=1:s={hw}x{hh}:fps={FPS},"
-              f"setsar=1[kb]")
+        if panel.get("video"):      # la vidéo commentée CONTINUE (sans son) à côté de toi ; trop courte : dernière image gardée
+            im_photo = g.inp("-ss", f"{panel['vdeb']:.3f}", "-t", f"{tdur:.3f}", "-i", panel["video"])
+            g.add(f"[{im_photo}:v]setpts=PTS-STARTPTS,fps={FPS},{panel['vf']},scale={hw}:{hh},setsar=1,format=yuv420p,"
+                  f"tpad=stop_mode=clone:stop_duration={tdur:.3f},trim=duration={tdur:.3f},setpts=PTS-STARTPTS[kb]")
+        else:
+            im_photo = g.inp("-loop", "1", "-framerate", FPS, "-t", f"{tdur:.3f}", "-i", panel["photo"])
+            tf = max(1, N)
+            zx = "iw/2-(iw/zoom/2)" if seg.side == "left" else "(iw-iw/zoom)*0.35"
+            g.add(f"[{im_photo}:v]zoompan=z='1.0+0.085*on/{tf}':x='{zx}':y='ih/2-(ih/zoom/2)':d=1:s={hw}x{hh}:fps={FPS},"
+                  f"setsar=1[kb]")
         g.add(f"color=c=black@0.0:s={fw}x{fh}:r={FPS},format=rgba[pc]")
         g.add(f"[pc][kb]overlay=x={hx}:y={hy}:format=rgb:shortest=1[pk]")
         g.add(f"[pk][{im_frame}:v]overlay=format=rgb:shortest=1[pn]")

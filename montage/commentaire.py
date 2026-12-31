@@ -4,10 +4,11 @@
 
 Montage :
   1. OUVERTURE CHOC : le passage le plus fort de la vidéo commentée, avant que tu apparaisses ;
-  2. la vidéo commentée reste À L'ÉCRAN EN PERMANENCE (la moitié de l'écran) : en PAUSE sur l'image du passage qui va
-     suivre, avec ⏸ et le titre de ce passage (lent zoom : jamais figée) ;
-  3. à chaque « écoutez ça » que tu dis, le passage repart (ta vidéo attend, toi qui écoutes à côté), puis se remet en
-     pause sur le passage suivant ;
+  2. à chaque « écoutez ça » que tu dis, le passage joue (ta vidéo attend, toi qui écoutes à côté) ;
+  3. ENTRE LES PASSAGES (31/12/2026) : l'écran montre CE QUE TU DIS, jamais une image arrêtée pendant une minute —
+       · juste après un extrait, la vidéo commentée CONTINUE quelques secondes, sans son, pendant que tu parles ;
+       · ensuite tes photos / cartes du sujet (personne nommée, affaire citée, chiffre, phrase forte), sinon toi seul ;
+       · juste avant le passage suivant (tu l'annonces) : son image, seulement si on y voit la personne qui va parler ;
   4. ATTRIBUTION BLINDÉE : le n-ième « écoutez ça » = le n-ième passage, en suivant l'ordre du script ; si tu en sautes
      un ou en ajoutes un, ta phrase d'annonce (comparée à l'annonce du script) recale la suite ; un « écoutez ça » en
      trop, quand tous les passages sont passés, ne lance rien (écrit dans PLAN.md).
@@ -42,6 +43,55 @@ def charger(path: Path) -> dict | None:
 def _norm(t: str) -> str:
     t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "", t)
+
+
+# noms de fichiers sans aucun sens pour le public : jamais affichés
+_TECHNIQUE = re.compile(
+    r"(?i)^(?:(?:\d+_)?(?:tiktok|ssstik|snaptik|snapsave|savefrom|facebook|fb|instagram|insta|reel|twitter|x|video|vid|img|image|whatsapp|telegram|"
+    r"youtube|yt|download|input|clip|movie|screen ?record(?:ing|er)?|screenshot|record|mvi|pxl|dsc)(?:\.?(?:io|com|video|dl))?"
+    r"[\s._:-]*\d[\d\s._:-]*\w{0,14}|[\d\s._:-]+|[0-9a-f]{12,}|(?:\d+[_ ])?croise[_ ].*|input|video|clip)$")
+COMMENTEE = {"fr": "Vidéo commentée", "ar": "الفيديو الذي نعلّق عليه", "it": "Video commentato", "en": "The video in question",
+             "es": "Vídeo comentado", "de": "Das kommentierte Video", "pt": "Vídeo comentado"}
+
+
+def nom_lisible(t: str, lang: str = "fr") -> str:
+    """Étiquette montrable au public : jamais « tiktok-174515 » ni un titre coupé au milieu d'un mot."""
+    t = re.sub(r"\s+", " ", str(t or "")).strip(" -–—·_")
+    if not t or _TECHNIQUE.match(t):
+        return COMMENTEE.get(lang, COMMENTEE["en"])
+    if len(t) > 48:                     # « Alex Jones - TITRE EN MAJUSCULES COUPÉ AU MIL » → l'auteur seulement
+        a = re.split(r"\s+[-–—|]\s+", t)[0].strip()
+        if 2 <= len(a) <= 34 and a != t and not _TECHNIQUE.match(a):
+            return a
+    return t if len(t) <= 48 else t[:48].rsplit(" ", 1)[0].rstrip(" -–—,;:") + "…"
+
+
+def identites(ai, data: dict, lang: str) -> None:
+    """QUI parle dans chaque extrait (« Anthony Fauci, devant le Sénat ») → p["qui"], affiché à la place du nom de fichier.
+    Un nom seulement s'il est écrit dans les textes fournis ; sinon le rôle (« L'avocat, devant le Sénat »)."""
+    ps = [p for p in list(data.get("ouvertures") or []) + list(data.get("passages") or []) if isinstance(p, dict)]
+    if not ps:
+        return
+    rep = {}
+    try:
+        L = "\n".join(f"[{k}] fichier : {p.get('source') or data.get('video') or ''} | titre : {p.get('titre') or ''} | annonce du commentateur : "
+                      f"{str(p.get('annonce') or '')[-260:]} | on entend : {str(p.get('citation') or '')[:320]}" for k, p in enumerate(ps))
+        j = ai.json(f"Extraits d'une ou deux vidéos montrés dans une émission. Pour chacun, écris l'étiquette affichée à l'écran en langue « {lang} » : "
+                    "QUI parle, et où ou à quel titre, en 2 à 7 mots (« Anthony Fauci, devant le Sénat américain », « L'avocat des familles, au Sénat »). Un "
+                    "nom propre SEULEMENT s'il est écrit ci-dessous et si c'est bien cette personne qui parle dans l'extrait ; sinon son rôle, sans nom. "
+                    "Neutre : aucun jugement, aucune accusation, jamais le nom du fichier. Doute → \"\". Un fichier peut contenir plusieurs personnes.\n"
+                    "JSON : {\"qui\": [{\"n\": 0, \"etiquette\": \"\"}]}\n" + L)
+        for x in (j or {}).get("qui") or []:
+            rep[int(x["n"])] = str(x.get("etiquette") or "").strip()
+    except Exception as e:  # noqa: BLE001 - jamais bloquant
+        log.warning("étiquettes des extraits : IA indisponible (%s)", str(e)[:80])
+    tout = _norm(L if ps else "")
+    for k, p in enumerate(ps):
+        e = rep.get(k, "")
+        noms = re.findall(r"\b[A-ZÀ-Ý][\w'’-]+\s+[A-ZÀ-Ý][\w'’-]+", e)
+        if len(e) > 60 or (noms and not all(_norm(n) in tout for n in noms)) or (e and _TECHNIQUE.match(e)):
+            e = ""                                         # nom que rien ne prouve : jamais affiché
+        p["qui"] = e or nom_lisible(p.get("source") or "", lang)
 
 
 def video_commentee(att: list, data: dict):
@@ -231,13 +281,15 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
         log.info("Commentaire : vidéo commentée verticale → grande fenêtre verticale, vidéo entière (rien de coupé)")
     label = (label_for(x, 0, 0) if label_for else None) or x.get("label") or Path(x["name"]).stem.replace("_", " ")
 
+    identites(ai, data, lang)
+
     def clip(a, b, nom, src_txt, source=None):
         a, b = max(0.0, float(a)), min(float(x.get("duration") or b), float(b))
         a, b = bornes_parole(Path(x["path"]), a, b)
         asset = prepare_insert(Path(x["path"]), a, b, fmt, work, nom, lang, ai, x.get("sentences") or None,
                                x.get("lang"))
         if asset:
-            asset["credit"] = {"label": source or label}      # deux vidéos croisées : chaque extrait porte SA source
+            asset["credit"] = {"label": nom_lisible(source or label, lang)}      # deux vidéos croisées : chaque extrait porte SA source
             asset["source"] = f"{src_txt} — « {x['name']} » ({tc(a)} → {tc(b)})"
             asset["attachment"], asset["clip"] = x["id"], (a, b)
             asset["_com"] = True
@@ -247,7 +299,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
     # 1 à 3 ouvertures choc (du plus fort au moins fort, choisies par le prompteur selon le contenu), enchaînées au
     # tout début, dans cet ordre ; ancienne liste (une seule « ouverture ») acceptée
     ouvs = ouvertures_sans_doublon(ai, data)
-    parts = [c for c in (clip(o["start"], o["end"], f"insert_opener{k}", f"OUVERTURE CHOC {k + 1} (commentaire)", o.get("source"))
+    parts = [c for c in (clip(o["start"], o["end"], f"insert_opener{k}", f"OUVERTURE CHOC {k + 1} (commentaire)", o.get("qui") or o.get("source"))
                          for k, o in enumerate(ouvs)) if c]
     opener = enchainer(parts, work) if len(parts) > 1 else (parts[0] if parts else None)
     if opener:
@@ -262,7 +314,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
         info["items"].append(item)
         if p is None:
             continue
-        a = clip(p["start"], p["end"], f"insert_com{len(inserts)}", f"ÉCOUTEZ ÇA n°{p.get('n', '?')}", p.get("source"))
+        a = clip(p["start"], p["end"], f"insert_com{len(inserts)}", f"ÉCOUTEZ ÇA n°{p.get('n', '?')}", p.get("qui") or p.get("source"))
         if not a:
             item["why"] = "passage illisible dans la vidéo commentée"
             continue
@@ -273,6 +325,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
                "passage": p, "commentaire": True, "forced_t": t, "exact": True}
         inserts.append(ins)
         item.update(inserted=True, n=p.get("n"), titre=p.get("titre"), at=t)
+    info["bornes"] = sorted(float(p["start"]) for p in list(data.get("ouvertures") or []) + list(data["passages"]) if p.get("start") is not None)
     joues = {i["passage"].get("n") for i in inserts}
     info["oublies"] = [p for p in data["passages"] if p.get("n") not in joues]
     log.info("Commentaire : %d « écoutez ça » entendu(s), %d passage(s) placé(s) sur %d, ouverture(s) choc : %s",
@@ -343,35 +396,89 @@ def zone_video(orient: str, clip_wh: tuple, side: str = "left") -> tuple:
     return (pw - vw) // 2, (ph - vh) // 2, vw, vh
 
 
-def panneau_pause(x_path: str, passage: dict, video_label: str, orient: str, work: Path, n: int,
-                  clip_wh: tuple = (16, 9), titre: str | None = None) -> dict:
-    """Vidéo commentée EN PAUSE, exactement à la place (et à la taille) où le passage va jouer : l'image du passage qui
-    suit (lent zoom, jamais figée), assombrie, et en bas un bandeau « EN PAUSE · À SUIVRE » + titre.
-    Même format que les cartes (render_panel) : {"frame", "photo", "hole", "size"}."""
+SUITE, SUITE_MIN = 8.0, 2.5       # après un extrait : la vidéo commentée continue, sans son, sous ta voix (s)
+AVANT, AVANT_MIN = 5.0, 2.0       # avant le passage suivant : son image, pendant que tu l'annonces (s)
+
+
+def _image(path, t: float):
+    """Image (PIL, RVB) de la vidéo à l'instant t."""
+    import io
     import subprocess
-    from PIL import Image, ImageDraw, ImageEnhance
+    from PIL import Image
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", str(path), "-frames:v", "1", "-f", "image2pipe",
+                        "-c:v", "png", "-"], capture_output=True, timeout=120)
+    if not r.stdout:
+        raise ValueError(f"pas d'image à {t:.1f} s")
+    return Image.open(io.BytesIO(r.stdout)).convert("RGB")
+
+
+def bande_titres(path, ts: list) -> float:
+    """Vidéo traduite par le prompteur : bandeau noir de sous-titres en haut, fermé par un filet doré. Rend sa hauteur (part de
+    l'image), 0 s'il n'y en a pas : une phrase traduite arrêtée à l'écran n'a aucun sens pendant que tu parles d'autre chose."""
+    import numpy as np
+    vus = []
+    for t in ts:
+        try:
+            z = np.asarray(_image(path, t).resize((320, 360))).astype(int)
+        except Exception:  # noqa: BLE001
+            continue
+        r_, g_, b_ = z[..., 0], z[..., 1], z[..., 2]
+        dore = ((r_ > 95) & (r_ - b_ > 45) & (r_ >= g_) & (g_ > b_)).mean(axis=1)
+        y = next((y for y in range(int(360 * 0.12), int(360 * 0.45)) if dore[y] > 0.9), None)
+        if y and (z[:max(4, y - 6)].max(axis=2) < 40).mean() > 0.70:
+            vus.append((y + 2) / 360)
+    return max(vus) if vus and len(vus) >= max(1, len(ts) // 2) else 0.0
+
+
+def visage_dans(path, a: float, b: float) -> float | None:
+    """Instant du passage où une personne est bien visible (le plus grand visage) ; None : aucun (article, graphique, texte)."""
+    try:
+        import cv2
+        from .cadrage import _detecteur
+        cap, voir, best = cv2.VideoCapture(str(path)), _detecteur(), None
+        n = max(6, min(16, int(b - a)))
+        for k in range(n):
+            t = a + 0.3 + (b - a - 0.6) * k / max(1, n - 1)
+            cap.set(cv2.CAP_PROP_POS_MSEC, 1000 * t)
+            ok, im = cap.read()
+            if not ok:
+                continue
+            f = voir(im)
+            if len(f):
+                g = max(float(x[2]) for x in f) / im.shape[1]
+                if g >= 0.045 and (best is None or g > best[0] * 1.1):
+                    best = (g, t)
+        cap.release()
+        return best[1] if best else None
+    except Exception as e:  # noqa: BLE001
+        log.warning("visage du passage non cherché (%s)", str(e)[:80])
+        return None
+
+
+def panneau(x_path: str, spec: dict, orient: str, work: Path, n: int, clip_wh: tuple = (16, 9)) -> dict:
+    """La vidéo commentée à côté de toi, exactement à la place (et à la taille) où un passage joue.
+    spec : {"type": "suite" | "avant", "t": instant, "qui": étiquette, "titre", "bande": part de l'image prise par les sous-titres}.
+      suite : la vidéo CONTINUE à partir de t, sans son ; avant : image du passage que tu annonces (lent zoom) + son titre.
+    Même format que les cartes : {"frame", "photo", "hole", "size"} (+ "video", "vdeb", "vf" quand elle bouge)."""
+    from PIL import Image, ImageDraw
     from . import config as C
-    from .panels import _font, fit, draw_lines, shadow
+    from .panels import fit, draw_lines, shadow, _cover
     d = work / "commentaire"
     d.mkdir(parents=True, exist_ok=True)
     P = C.SHADOW_PAD
     pw, ph = C.GEOM[orient]["left"]["panel"][2:]
     hx, hy, vw, vh = zone_video(orient, clip_wh)
-    # image du passage (0,6 s après son début : jamais un fondu au noir ni une image de transition)
-    img_p = d / f"pause_src_{n}.jpg"
-    t = float(passage.get("start") or 0) + 0.6
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", x_path, "-frames:v", "1", str(img_p)],
-                   check=True, timeout=120)
-    from .panels import _cover
-    if orient == "v" and CADRE_V:
-        c = CADRE_V
-        ph_img = Image.open(img_p).convert("RGB").resize((c["nw"], c["nh"]), Image.LANCZOS).crop((c["x"], c["y"], c["x"] + vw, c["y"] + vh))
+    suite = spec["type"] == "suite"
+    photo = d / f"{spec['type']}_photo_{orient}_{n}.png"
+    src = _image(x_path, spec["t"])
+    c = CADRE_V if orient == "v" and CADRE_V else None
+    if c:
+        img = src.resize((c["nw"], c["nh"]), Image.LANCZOS).crop((c["x"], c["y"], c["x"] + vw, c["y"] + vh))
+        vf = f"scale={c['nw']}:{c['nh']},crop={vw}:{vh}:{c['x']}:{c['y']}"
     else:
-        ph_img = _cover(Image.open(img_p), vw, vh, 0.5)
-    ph_img = ImageEnhance.Brightness(ph_img).enhance(0.78)
-    photo = d / f"pause_photo_{n}.png"
-    ph_img.save(photo)
-    # cadre : ombre + filet crème autour de la vidéo, fenêtre transparente, ⏸ et bandeau du titre par-dessus
+        img = _cover(src, vw, vh, 0.5)
+        vf = f"scale={vw}:{vh}:force_original_aspect_ratio=increase,crop={vw}:{vh}"
+    img.save(photo)
     fr = Image.new("RGBA", (pw + 2 * P, ph + 2 * P), (0, 0, 0, 0))
     fr.alpha_composite(shadow(vw, vh, C.CARD_RADIUS, strength=170), (hx, hy))
     a = fr.getchannel("A")
@@ -379,72 +486,147 @@ def panneau_pause(x_path: str, passage: dict, video_label: str, orient: str, wor
     fr.putalpha(a)
     ov = Image.new("RGBA", (vw, vh), (0, 0, 0, 0))
     dr = ImageDraw.Draw(ov)
-    # bandeau du bas (dégradé bleu nuit) : « EN PAUSE · À SUIVRE » + titre du passage
-    band = int(vh * 0.30)
-    for k in range(band):
-        al = int(235 * min(1.0, (k / band) * 1.6))
-        dr.line((0, vh - band + k, vw, vh - band + k), fill=C.NAVY_DEEP + (al,))
-    tit = (titre if titre is not None else str(passage.get("titre") or "")).strip()
-    m = int(vw * 0.05)
-    fk = _font("sans", max(18, int(vh * 0.045)), True)
-    ky = vh - band + int(band * 0.22)
-    # ⏸ en petit devant le mot (dessiné : aucune police n'a besoin d'avoir le symbole)
-    bh_k = int(fk.size * 0.8)
-    for dx in (0, int(bh_k * 0.55)):
-        dr.rectangle((m + dx, ky + 3, m + dx + max(3, bh_k // 4), ky + 3 + bh_k), fill=C.GOLD_HI + (255,))
-    kick = "EN PAUSE · À SUIVRE" if tit else "EN PAUSE"
-    dr.text((m + int(bh_k * 1.35), ky), kick, font=fk, fill=C.GOLD_HI + (255,))
+    m, qui = int(vw * 0.05), str(spec.get("qui") or "").strip()
+    bande = int(vh * float(spec.get("bande") or 0)) if not c else 0
+    if bande:      # le bandeau des sous-titres traduits (vide, ou une phrase arrêtée) dit maintenant QUI on voit
+        dr.rectangle((0, 0, vw, max(0, bande - 4)), fill=(0, 0, 0, 255))
+        if qui:
+            f, lines, size = fit(dr, qui, "sans", vw - 2 * m, int(bande * 0.72), int(vh * 0.075), int(vh * 0.045), 2, 1.12)
+            draw_lines(dr, lines, f, size, (m, int(bande * 0.12), vw - 2 * m, int(bande * 0.72)), C.CREAM, align="center", spacing=1.12,
+                       valign="middle")
+    tit = "" if suite else str(spec.get("titre") or "").strip()
     if tit:
-        f, lines, size = fit(dr, tit, "serif", vw - 2 * m, int(band * 0.50), int(vh * 0.085), int(vh * 0.05), 2, 1.08)
-        draw_lines(dr, lines, f, size, (m, ky + int(fk.size * 1.45), vw - 2 * m, int(band * 0.52)), C.CREAM,
-                   spacing=1.08)
-    # (pas de grand ⏸ au centre : il cacherait le visage de la personne à l'écran)
+        band = int(vh * 0.30)
+        for k in range(band):
+            dr.line((0, vh - band + k, vw, vh - band + k), fill=C.NAVY_DEEP + (int(235 * min(1.0, (k / band) * 1.6)),))
+        f, lines, size = fit(dr, tit, "serif", vw - 2 * m, int(band * 0.62), int(vh * 0.085), int(vh * 0.05), 2, 1.08)
+        draw_lines(dr, lines, f, size, (m, vh - band + int(band * 0.26), vw - 2 * m, int(band * 0.62)), C.CREAM, spacing=1.08)
     mk = Image.new("L", (vw, vh), 0)
     ImageDraw.Draw(mk).rounded_rectangle((0, 0, vw - 1, vh - 1), C.CARD_RADIUS, fill=255)
     ov.putalpha(Image.composite(ov.getchannel("A"), Image.new("L", (vw, vh), 0), mk))
     ImageDraw.Draw(ov).rounded_rectangle((1, 1, vw - 2, vh - 2), C.CARD_RADIUS, outline=C.CREAM + (235,), width=4)
     fr.alpha_composite(ov, (P + hx, P + hy))
-    frame = d / f"pause_frame_{n}.png"
+    frame = d / f"{spec['type']}_frame_{orient}_{n}.png"
     fr.save(frame)
-    return {"frame": str(frame), "photo": str(photo), "hole": (P + hx, P + hy, vw, vh), "size": fr.size,
-            "label": tit}
+    out = {"frame": str(frame), "photo": str(photo), "hole": (P + hx, P + hy, vw, vh), "size": fr.size, "label": tit or qui,
+           "_spec": (spec, n, clip_wh)}
+    if suite:
+        out.update(video=str(x_path), vdeb=float(spec["t"]), vf=vf)
+    return out
 
 
-def permanent(segs: list, panels: list) -> int:
-    """Chaque plan où tu parles seul devient « toi + la vidéo commentée en pause » (le passage qui va suivre).
-    panels : [(instant de sortie de l'extrait, carte)] dans l'ordre. Renvoie le nombre de plans convertis."""
-    if not panels:
-        return 0
-    n = 0
+def couper(s, n0: int):
+    """Coupe un plan « toi seul » en deux à l'image n0 : (début, fin). La parole et le son ne bougent pas d'une image."""
+    from copy import copy
+    from .config import FPS
+    from .util import frames
+    a, b, reste = [], [], n0
+    for at in s.atoms:
+        k = frames(at.b - at.a)
+        if reste >= k:
+            a.append(at)
+        elif reste <= 0:
+            b.append(at)
+        else:
+            x, y = copy(at), copy(at)
+            x.b = y.a = at.a + reste / FPS
+            y.xin, y.xfrom = 0.0, None
+            a.append(x)
+            b.append(y)
+        reste -= k
+    p, q = copy(s), copy(s)
+    p.atoms, q.atoms = a, b
+    p.n, q.n = n0, s.n - n0
+    q.out0 = s.out0 + n0 / FPS
+    return p, q
+
+
+def suite_possible(fin: float, bornes: list, duree: float) -> float:
+    """Secondes de vidéo disponibles après un extrait, sans jamais entrer dans un extrait qui joue ailleurs (jamais montré deux fois)."""
+    lim = min([b for b in bornes if b > fin + 0.05] + [duree + 2.0])
+    return max(0.0, min(SUITE, lim - 2.1 - fin))
+
+
+def animer(segs: list, x: dict, orient: str, work: Path, bornes: list) -> tuple:
+    """Entre les passages : la vidéo continue sous ta voix juste après l'extrait ; juste avant le suivant, l'image de la personne qui
+    va parler. Le reste (cartes, photos, toi seul) n'est pas touché. Rend (plans, {"suite": n, "avant": n, "secondes": s})."""
+    from .config import FPS
+    from .render import _dims
+    st = {"suite": 0, "avant": 0, "secondes": 0.0}
+    com = [s for s in segs if s.kind == "insert" and s.insert.get("commentaire")]
+    if not com:
+        return segs, st
+    path = x["path"]
+    bande = bande_titres(path, [(s.insert["asset"]["clip"][0] + s.insert["asset"]["clip"][1]) / 2 for s in com[:5]])
+    out, n = [], 0
+
+    def plan(s, spec, wh, av):
+        nonlocal n
+        try:
+            if spec["type"] == "suite":      # l'image existe-t-elle vraiment jusque-là ? (bande-son plus longue que l'image)
+                _image(path, spec["t"] + SUITE_MIN)
+            a = panneau(path, spec, orient, work, n, wh)
+        except Exception as e:  # noqa: BLE001 - ce plan reste « toi seul », les autres continuent
+            log.warning("Commentaire : %s à %.1f s impossible (%s) → toi seul à cet endroit", spec["type"], spec["t"], str(e)[:80])
+            return s
+        n += 1
+        st[spec["type"]] += 1
+        if spec["type"] == "suite":
+            st["secondes"] += s.n / FPS
+        s.kind, s.side = "split", "left"
+        s.panel = {"v": {"asset": a, "kind": "commentaire", "label": a["label"], "type": spec["type"]}, "side": "left", "persistent": True,
+                   "after_insert": av == "apres", "before_insert": av == "avant", "cont_in": False, "cont_out": False}
+        return s
     for k, s in enumerate(segs):
         if s.kind != "full":
+            out.append(s)
             continue
-        nxt = next((x for x in segs[k + 1:] if x.kind == "insert" and x.insert.get("commentaire")), None)
-        asset = (nxt.insert["asset"].get("_pause_panel") if nxt else None) or panels[-1]
-        s.kind, s.side = "split", "left"
-        tit = (nxt.insert["asset"].get("pause_titre") if nxt else "") or ""
-        s.panel = {"v": {"asset": asset, "kind": "commentaire", "label": tit}, "side": "left", "persistent": True}
-        n += 1
-    # continuité : entre deux plans « en pause » qui se suivent, ni glissement de la carte ni fondu de ton cadre
-    for k, s in enumerate(segs):
-        if s.kind == "split" and s.panel and s.panel.get("persistent"):
-            p = segs[k - 1] if k else None
-            q = segs[k + 1] if k + 1 < len(segs) else None
-            s.panel["cont_in"] = bool(p and p.kind == "split" and p.panel and p.panel.get("persistent")
-                                      and p.panel["v"]["asset"] is s.panel["v"]["asset"])
-            s.panel["cont_out"] = bool(q and q.kind == "split" and q.panel and q.panel.get("persistent")
-                                       and q.panel["v"]["asset"] is s.panel["v"]["asset"])
-            s.panel["after_insert"] = bool(p and p.kind == "insert")
-            s.panel["before_insert"] = bool(q and q.kind == "insert")
-    return n
+        prec = segs[k - 1] if k else None
+        suiv = segs[k + 1] if k + 1 < len(segs) else None
+        fin_s = None
+        # juste avant un passage : son image (seulement si on y voit quelqu'un : jamais un article ou un graphique hors contexte)
+        if suiv is not None and suiv.kind == "insert" and suiv.insert.get("commentaire"):
+            a_ = suiv.insert["asset"]
+            t = visage_dans(path, *a_["clip"])
+            nb = min(int(AVANT * FPS), s.n)
+            if s.n - nb < int(1.5 * FPS):
+                nb = s.n if not (prec is not None and prec.kind == "insert" and prec.insert.get("commentaire")) else 0
+            if t is not None and nb >= int(AVANT_MIN * FPS):
+                p_ = suiv.insert.get("passage") or {}
+                spec = {"type": "avant", "t": t, "qui": p_.get("qui") or "", "titre": p_.get("titre") or "", "bande": bande}
+                if nb < s.n:
+                    s, fin_s = couper(s, s.n - nb)
+                    fin_s = plan(fin_s, spec, _dims(a_), "avant")
+                else:
+                    s = plan(s, spec, _dims(a_), "avant")
+        # juste après un passage : la vidéo continue, sans son
+        if s.kind == "full" and prec is not None and prec.kind == "insert" and prec.insert.get("commentaire"):
+            a_ = prec.insert["asset"]
+            nb = int(suite_possible(a_["clip"][1], bornes, float(x.get("duration") or 0)) * FPS)
+            if s.n - nb < int(1.5 * FPS) and nb >= int(s.n * 0.6):
+                nb = s.n                                   # pas de miette de plan derrière
+            nb = min(nb, s.n)
+            # (31/12) jamais un article ou un graphique qui défile sous ta voix : la suite seulement si on y voit quelqu'un
+            if nb >= int(SUITE_MIN * FPS) and visage_dans(path, a_["clip"][1], a_["clip"][1] + nb / FPS) is not None:
+                p_ = prec.insert.get("passage") or {}
+                spec = {"type": "suite", "t": a_["clip"][1], "qui": p_.get("qui") or "", "bande": bande}
+                reste = None
+                if nb < s.n:
+                    s, reste = couper(s, nb)
+                out.append(plan(s, spec, _dims(a_), "apres"))
+                s = reste
+        if s is not None:
+            out.append(s)
+        if fin_s is not None:
+            out.append(fin_s)
+    return out, st
 
 
 def vers_vertical(segs: list, x_c: dict, work: Path):
-    """Version VERTICALE d'un montage commentaire horizontal : la vidéo commentée en pause (cadres précalculés à la
-    taille de la mise en page horizontale) est refaite à la taille de la zone verticale, au même endroit du montage.
+    """Version VERTICALE d'un montage commentaire horizontal : la vidéo commentée à côté de toi (cadres précalculés à la taille de la
+    mise en page horizontale) est refaite à la taille de la zone verticale, au même endroit du montage.
     Renvoie une fonction qui remet les cadres horizontaux (le montage horizontal reste exactement le même)."""
     from . import config as C
-    from .render import _dims
     from .util import probe
     geom0 = {k: dict(v) for k, v in C.GEOM["v"].items()}
     CADRE_V.clear()
@@ -464,41 +646,24 @@ def vers_vertical(segs: list, x_c: dict, work: Path):
     except Exception as e:  # noqa: BLE001 - jamais bloquant : ancienne mise en page
         log.warning("cadrage vertical : ancienne mise en page (%s)", str(e)[:120])
         CADRE_V.clear()
-    vl = x_c.get("label") or Path(str(x_c.get("name") or "")).stem.replace("_", " ")
     wv = work / "vertical_commentaire"
-    com = [s for s in segs if s.kind == "insert" and s.insert.get("commentaire")]
-    nouveau, avant = {}, []
-    for k, s in enumerate(com):
-        a = s.insert["asset"]
-        old = a.get("_pause_panel")
-        new = panneau_pause(x_c["path"], s.insert["passage"], vl, "v", wv, k, _dims(a))
-        if old is not None:
-            nouveau[id(old)] = new
-        avant.append((a, old))
-        a["_pause_panel"] = new
-    # cadre « après le dernier passage » (dernière image, sans « à suivre ») : celui des plans en pause sans passage après
-    fin = {id(s.panel["v"]["asset"]): s.panel["v"]["asset"] for s in segs
-           if s.kind == "split" and s.panel and s.panel.get("persistent") and id(s.panel["v"]["asset"]) not in nouveau}
-    if com and fin:
-        p_ = dict(com[-1].insert["passage"])
-        p_["start"] = max(float(p_["start"]), float(p_["end"]) - 1.2)
-        last = panneau_pause(x_c["path"], p_, vl, "v", wv, len(com), _dims(com[-1].insert["asset"]), titre="")
-        for i_ in fin:
-            nouveau[i_] = last
     remis = []
-    for s in segs:
-        if s.kind == "split" and s.panel and s.panel.get("persistent"):
-            o_ = s.panel["v"]["asset"]
-            if id(o_) in nouveau:
-                remis.append((s, o_))
-                s.panel["v"]["asset"] = nouveau[id(o_)]
 
     def restore():
         C.GEOM["v"].update(geom0)
         CADRE_V.clear()
-        for a, old in avant:
-            a["_pause_panel"] = old
         for s, o_ in remis:
             s.panel["v"]["asset"] = o_
-    log.info("Commentaire : %d cadre(s) de la vidéo en pause refait(s) pour la version verticale", len(set(map(id, nouveau.values()))))
+    try:
+        for s in segs:
+            if s.kind == "split" and s.panel and s.panel.get("persistent"):
+                o_ = s.panel["v"]["asset"]
+                spec, n, wh = o_["_spec"]
+                nv = panneau(x_c["path"], spec, "v", wv, n, wh)
+                remis.append((s, o_))
+                s.panel["v"]["asset"] = nv
+    except Exception:
+        restore()
+        raise
+    log.info("Commentaire : %d cadre(s) de la vidéo commentée refait(s) pour la version verticale", len(remis))
     return restore

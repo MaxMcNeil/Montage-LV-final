@@ -66,15 +66,65 @@ def test_video_commentee_prefixe_chaine():
     assert COM.video_commentee(att, {})["name"] == "02_clip.mp4"
 
 
-def test_permanent_pause_partout():
-    a1, a2 = {"_pause_panel": "p1"}, {"_pause_panel": "p2"}
-    segs = [NS(kind="full", panel=None), NS(kind="insert", insert={"commentaire": True, "asset": a1}),
-            NS(kind="full", panel=None), NS(kind="full", panel=None),
-            NS(kind="insert", insert={"commentaire": True, "asset": a2}), NS(kind="full", panel=None)]
-    n = COM.permanent(segs, ["p1", "p2"])
-    assert n == 4
-    assert [s.panel["v"]["asset"] for s in segs if s.kind == "split"] == ["p1", "p2", "p2", "p2"]
-    assert segs[2].panel["cont_out"] and segs[3].panel["cont_in"] and segs[2].panel["after_insert"]
+def _segs():
+    from montage.timeline import Atom, Segment
+    def plan(a, b):
+        return Segment("full", atoms=[Atom(a, b)], n=round((b - a) * 30))
+
+    def ext(a, b, n):
+        return Segment("insert", n=round((b - a) * 30), insert={"commentaire": True, "asset": {"clip": (a, b)},
+                       "passage": {"n": n, "titre": f"t{n}", "qui": "L'avocat"}})
+    segs, t = [plan(0, 20), ext(10, 18, 1), plan(20, 60), ext(30, 38, 2), plan(60, 63)], 0.0
+    for s in segs:
+        s.out0 = t
+        t += s.dur
+    return segs
+
+
+def test_la_video_continue_puis_la_place_est_libre(monkeypatch, tmp_path):
+    """31/12/2026 : plus d'image arrêtée du passage suivant pendant une minute entière."""
+    monkeypatch.setattr(COM, "bande_titres", lambda *a: 0.0)
+    monkeypatch.setattr(COM, "_image", lambda *a: None)
+    monkeypatch.setattr(COM, "panneau", lambda p, spec, *a: {"label": spec.get("titre") or "", "_spec": (spec, 0, (16, 9))})
+    monkeypatch.setattr("montage.render._dims", lambda a: (16, 9))
+    monkeypatch.setattr(COM, "visage_dans", lambda p, a, b: a + 1)
+    avant = _segs()
+    out, st = COM.animer(_segs(), {"path": "x", "duration": 60}, "h", tmp_path, [10, 30])
+    assert [(s.kind, (s.panel or {}).get("v", {}).get("type"), round(s.dur)) for s in out] == [
+        ("full", None, 15), ("split", "avant", 5), ("insert", None, 8), ("split", "suite", 8), ("full", None, 27), ("split", "avant", 5),
+        ("insert", None, 8), ("split", "suite", 3)]
+    assert sum(s.n for s in out) == sum(s.n for s in avant) and st["suite"] == 2          # pas une image de décalage
+    assert all(abs(a.out0 + a.dur - b.out0) < 1e-6 for a, b in zip(out, out[1:]))
+    paroles = [(x.a, x.b) for s in out for x in s.atoms]
+    assert all(abs(a[1] - b[0]) < 1e-6 for a, b in zip(paroles, paroles[1:]))
+    monkeypatch.setattr(COM, "visage_dans", lambda p, a, b: None)                          # article, graphique : jamais montré seul
+    out, st = COM.animer(_segs(), {"path": "x", "duration": 60}, "h", tmp_path, [10, 30])
+    assert [s.kind for s in out] == ["full", "insert", "full", "insert", "full"]
+
+
+def test_suite_jamais_dans_un_autre_extrait():
+    assert COM.suite_possible(18, [10, 30], 60) == 8 and round(COM.suite_possible(18, [10, 22], 60), 1) == 1.9
+    assert COM.suite_possible(59, [10], 60) < 1.1
+
+
+def test_etiquettes_lisibles():
+    for t in ("tiktok-174515", "ssstik.io_1798732975536", "01_croise_x_face_y", "VID_20261230_1412", "1798732975536"):
+        assert COM.nom_lisible(t) == "Vidéo commentée"
+    assert COM.nom_lisible("Alex Jones - DEATH CULT LEADER DR. ANTHONY FAUCI HAS BEEN FO") == "Alex Jones"
+    assert COM.nom_lisible("C-SPAN") == "C-SPAN" and COM.nom_lisible("tiktok-1", "ar") == COM.COMMENTEE["ar"]
+
+    class IA:
+        def json(self, *a, **k):
+            return {"qui": [{"n": 0, "etiquette": "Bill Gates, sur son plateau"}, {"n": 1, "etiquette": "Anthony Fauci, au Sénat"}]}
+    d = {"passages": [{"source": "tiktok-1", "titre": "a"}, {"source": "tiktok-1", "titre": "Anthony Fauci se tait"}]}
+    COM.identites(IA(), d, "fr")
+    assert [p["qui"] for p in d["passages"]] == ["Vidéo commentée", "Anthony Fauci, au Sénat"]      # nom que rien ne prouve : refusé
+
+
+def test_recherche_photo_par_le_nom():
+    from montage.photo_presse import _noms, nom_seul
+    assert _noms(nom_seul("Anthony Fauci Senate hearing testimony mask", "Dr Anthony Fauci")) == ["fauci"]
+    assert nom_seul("Ursula von der Leyen discours", "") == "Ursula von der Leyen"
 
 
 def test_pack_pose_des_animations_en_mode_commentaire():

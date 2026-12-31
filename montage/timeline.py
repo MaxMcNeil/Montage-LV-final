@@ -300,7 +300,13 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
             elif st < t < en + 0.5:                          # chapitre pendant le média : le média s'arrête avant
                 en = t - 0.5
         for p in pts:  # jamais à cheval sur un extrait inséré
-            if st - 1.0 < p["t"] < en + 0.6:
+            if p.get("commentaire"):     # mode commentaire : place gardée pour la vidéo qui continue (après) et pour l'annonce (avant)
+                lib = p["t"] + (min(4.0, p["suite"]) if p.get("suite", 0) >= 2.5 else 0.8)      # au moins 4 s de vidéo qui continue
+                if p["t"] - 0.6 < st < lib:
+                    en, st = en + lib - st, lib
+                if st < p["t"] < en + 0.6:
+                    en = p["t"] - 0.6
+            elif st - 1.0 < p["t"] < en + 0.6:
                 en = p["t"] - 0.6
         if en - st < dmin or en > t_hi:
             return None
@@ -338,6 +344,9 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
                 log.warning("ta photo %s : aucune place à l'écran sur toute la vidéo", c["v"].get("attachment"))
             continue
         st, en = w
+        if any(p.get("commentaire") and (c["st"] < p["t"] <= st or st < p["t"] <= c["st"]) for p in pts):
+            log.info("carte « %s » : aucune place avant l'extrait suivant → non posée (jamais sur un autre sujet)", c["v"].get("label", ""))
+            continue
         if not mine and cover + (en - st) > 0.6 * speech:
             continue
         if abs(st - c["st"]) > 0.5:
