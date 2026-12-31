@@ -231,13 +231,13 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
         log.info("Commentaire : vidéo commentée verticale → grande fenêtre verticale, vidéo entière (rien de coupé)")
     label = (label_for(x, 0, 0) if label_for else None) or x.get("label") or Path(x["name"]).stem.replace("_", " ")
 
-    def clip(a, b, nom, src_txt):
+    def clip(a, b, nom, src_txt, source=None):
         a, b = max(0.0, float(a)), min(float(x.get("duration") or b), float(b))
         a, b = bornes_parole(Path(x["path"]), a, b)
         asset = prepare_insert(Path(x["path"]), a, b, fmt, work, nom, lang, ai, x.get("sentences") or None,
                                x.get("lang"))
         if asset:
-            asset["credit"] = {"label": label}
+            asset["credit"] = {"label": source or label}      # deux vidéos croisées : chaque extrait porte SA source
             asset["source"] = f"{src_txt} — « {x['name']} » ({tc(a)} → {tc(b)})"
             asset["attachment"], asset["clip"] = x["id"], (a, b)
             asset["_com"] = True
@@ -247,7 +247,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
     # 1 à 3 ouvertures choc (du plus fort au moins fort, choisies par le prompteur selon le contenu), enchaînées au
     # tout début, dans cet ordre ; ancienne liste (une seule « ouverture ») acceptée
     ouvs = ouvertures_sans_doublon(ai, data)
-    parts = [c for c in (clip(o["start"], o["end"], f"insert_opener{k}", f"OUVERTURE CHOC {k + 1} (commentaire)")
+    parts = [c for c in (clip(o["start"], o["end"], f"insert_opener{k}", f"OUVERTURE CHOC {k + 1} (commentaire)", o.get("source"))
                          for k, o in enumerate(ouvs)) if c]
     opener = enchainer(parts, work) if len(parts) > 1 else (parts[0] if parts else None)
     if opener:
@@ -262,7 +262,7 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
         info["items"].append(item)
         if p is None:
             continue
-        a = clip(p["start"], p["end"], f"insert_com{len(inserts)}", f"ÉCOUTEZ ÇA n°{p.get('n', '?')}")
+        a = clip(p["start"], p["end"], f"insert_com{len(inserts)}", f"ÉCOUTEZ ÇA n°{p.get('n', '?')}", p.get("source"))
         if not a:
             item["why"] = "passage illisible dans la vidéo commentée"
             continue
