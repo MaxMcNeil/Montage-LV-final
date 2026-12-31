@@ -92,6 +92,7 @@ def identites(ai, data: dict, lang: str) -> None:
         if len(e) > 60 or (noms and not all(_norm(n) in tout for n in noms)) or (e and _TECHNIQUE.match(e)):
             e = ""                                         # nom que rien ne prouve : jamais affiché
         p["qui"] = e or nom_lisible(p.get("source") or "", lang)
+        p["_video"] = {"ar": "فيديو", "en": "Video", "it": "Video", "es": "Vídeo", "de": "Video"}.get(lang, "Vidéo")
 
 
 def video_commentee(att: list, data: dict):
@@ -609,7 +610,8 @@ def animer(segs: list, x: dict, orient: str, work: Path, bornes: list) -> tuple:
             # (31/12) jamais un article ou un graphique qui défile sous ta voix : la suite seulement si on y voit quelqu'un
             if nb >= int(SUITE_MIN * FPS) and visage_dans(path, a_["clip"][1], a_["clip"][1] + nb / FPS) is not None:
                 p_ = prec.insert.get("passage") or {}
-                spec = {"type": "suite", "t": a_["clip"][1], "qui": p_.get("qui") or "", "bande": bande}
+                spec = {"type": "suite", "t": a_["clip"][1], "bande": bande,      # « Vidéo : Alex Jones » : de qui elle vient, pas qui on y voit
+                        "qui": f"{p_.get('_video') or 'Vidéo'} : {p_['qui']}" if p_.get("qui") else ""}
                 reste = None
                 if nb < s.n:
                     s, reste = couper(s, nb)

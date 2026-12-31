@@ -76,3 +76,25 @@ def test_fin_jamais_fade():
             assert C.fin_forte(t, lang) == C.ui(lang, "outro")
             assert not C.FIN_FADE.search(C.ui(lang, "outro"))
     assert C.fin_forte("Et si c'était votre mari, sur ce lit ?", "fr").startswith("Et si")
+
+
+@pytest.mark.parametrize("texte", ["+1 000 000 $", "4 000 morts", "1 200 000 €", "35 %"])
+def test_nombre_jamais_coupe(texte):
+    d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    _, lignes, _ = P.fit(d, texte, "serif", 632, 420, 190, 60, 3, 1.08)
+    nombre = " ".join(texte.split()[:-1]) if texte.endswith("morts") else texte
+    assert any(nombre in x.replace("\u00a0", " ") for x in lignes), lignes
+
+
+def test_carte_de_texte_ne_bloque_pas(monkeypatch, tmp_path):
+    """01/01/2027 : le présentateur à côté de la carte « Alex Jones » (sans photo) avait bloqué une bonne vidéo."""
+    from montage import controle_final as CF
+    import subprocess
+    v = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x180:d=20:r=5", str(v)], check=True)
+    for photo, n in ((False, 0), (True, 1)):
+        def ia(q, img, photo=photo):
+            if "planche" in q:
+                return {"problemes": [{"image": 1, "type": "mauvaise_personne", "pourquoi": "x"}]}
+            return {"mauvaise_personne": True, "photo_legendee": photo, "certitude": 99, "pourquoi": "x"}
+        assert len(CF.controler(ia, v, "sujet")["bloquants"]) == n
