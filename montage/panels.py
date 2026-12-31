@@ -81,7 +81,10 @@ def tw(d: ImageDraw.ImageDraw, s: str, f) -> float:
 
 
 def wrap(d, text: str, f, maxw: int) -> list[str]:
-    words, lines, cur = text.split(), [], ""
+    # un nombre et son unité ne sont jamais coupés en deux lignes (01/01/2027 : « +1 000 / 000 $ »)
+    text = re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d{3}(?!\d))", "\u00a0", text)
+    text = re.sub(r"(?<=\d)[ \u202f](?=(?:[$€£%]|°C?|k€|M€|Md€)(?!\w))", "\u00a0", text)
+    words, lines, cur = [w for w in re.split(r"[ \t\r\n\u202f]+", text) if w], [], ""
     for w in words:
         t = (cur + " " + w).strip()
         if tw(d, t, f) <= maxw or not cur:
@@ -103,7 +106,7 @@ def fit(d, text: str, kind: str, maxw: int, maxh: int, start: int, minimum: int,
         if len(lines) <= max_lines and len(lines) * size * spacing <= maxh and all(tw(d, x, f) <= maxw for x in lines):
             return f, lines, size
     size = minimum
-    while size > 18 and any(tw(d, w, _font(kind, size, True, text)) > maxw for w in text.split()):
+    while size > 18 and any(tw(d, w, _font(kind, size, True, text)) > maxw for w in wrap(d, text, _font(kind, size, True, text), 1)):
         size -= 2                                              # mot interminable : encore plus petit, jamais coupé
     minimum = size
     f = _font(kind, minimum, True, text)

@@ -6,7 +6,7 @@
 Placement (jamais sur un extrait, une carte à côté de toi ou un titre) :
   - TRANSITION au changement de chapitre (au plus 3), juste avant le titre du chapitre ;
   - RACCORD discret sur quelques vraies coupes (au plus 3, espacées d'au moins 1 min 30) ;
-  - INVITATION like / abonnement UNE fois, entre 45 s et 2 min 30, quand tu es seul à l'écran ;
+  - INVITATION like / abonnement UNE fois, après 3 min (jamais dans l'ouverture), quand tu es seul à l'écran ;
   - ÉCRAN DE FIN 20 s collé après la fin de ta vidéo (rien n'est coupé).
 Variété d'une vidéo à l'autre : le style des transitions et des raccords, et le moment de l'invitation, changent
 selon la vidéo. Le « Tampon NON » (comique) : au plus une fois, seulement sur une coupe où tu dis « non ».
@@ -109,9 +109,12 @@ def plan(segs, chap_times: list, words: list, total: float, name: str) -> list[d
         ev.append({"kind": "raccord", "file": fname, "t": t - cut, "dur": 0.95, "style": st})
         taken.append(t)
     # 3) invitation like / abonnement : une fois, quand tu es seul à l'écran (7 s libres)
-    starts = [45.0 + 15.0 * i for i in range(8)]
+    # MESURÉ (01/01/2027) : les deux tiers du public partent avant 1 min 35, puis la courbe est plate → rien ne demande quoi que ce soit
+    # avant 3 min ; ceux qui restent sont ceux qui s'abonnent. Vidéo courte (< 5 min) : après la moitié.
+    bas = 180.0 if total >= 300 else max(95.0, total * 0.5)
+    starts = [t_ for t_ in (bas + 15.0 * i for i in range(8)) if t_ < total * 0.75]
     rnd.shuffle(starts)
-    for t in starts + [x for x in range(150, int(total * 0.45), 10)]:
+    for t in starts + [x for x in range(int(bas), int(total * 0.8), 10)]:
         if t + 7.5 < total - 25 and _free(t, t + CTA[1], busy, chap_times) and not any(abs(t - x) < 8 for x in taken):
             ev.append({"kind": "cta", "file": CTA[0], "t": float(t), "dur": CTA[1]})
             break

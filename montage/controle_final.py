@@ -30,6 +30,9 @@ Signale UNIQUEMENT les images où il y a un vrai problème, visible et prouvé :
 - "erreur" : page d'erreur, bannière de cookies, « vidéo indisponible », captcha, page qui n'a pas chargé ;
 - "mauvaise_personne" : une photo LÉGENDÉE d'un nom et d'une fonction montre manifestement quelqu'un d'autre : une femme pour un homme (ou
   l'inverse), un métier ou une époque incompatibles, ou aucun visage visible (tête coupée) ;
+  ATTENTION : l'homme filmé dans son cadre (ou plein écran) devant son décor, présent sur presque toutes les images, est LE PRÉSENTATEUR :
+  une carte de TEXTE à côté de lui (nom + fonction, sans photo) parle de quelqu'un d'autre et n'est PAS une légende de son visage. Le titre
+  au-dessus d'une vidéo commentée dit de QUI vient cette vidéo, pas qui y apparaît. Ces deux cas sont normaux ;
 - "texte_coupe" : un titre, un nom ou un chiffre de l'habillage est coupé au bord (lettres manquantes) — pas les textes dans la vidéo commentée.
 Ce n'est PAS un problème : un pays cité par la voix, une carte ou un titre animé, une image d'ambiance sans texte, le présentateur,
 une personne que tu ne connais pas, la vidéo commentée qui passe dans un cadre, une image sombre ou une transition. Dans le doute,
@@ -44,8 +47,10 @@ Réponds sans chercher à trouver un défaut :
 l'appui ? Un pays ou une personne cités par la voix, une carte animée, une image d'ambiance = false. Doute = false.
 5) "mauvaise_personne" : une photo légendée d'un nom et d'une fonction montre-t-elle à coup sûr quelqu'un d'autre (sexe, métier ou époque
 incompatibles avec la légende et la voix) ou une personne sans visage visible ? Tu ne reconnais simplement pas la personne = false.
+D'abord "photo_legendee" : y a-t-il une vraie PHOTO placée DANS la même carte que le nom ? Le présentateur filmé à côté d'une carte de
+texte, ou une vidéo sous un titre, ce n'est pas une photo légendée : "photo_legendee" = false et "mauvaise_personne" = false.
 6) "texte_coupe" : un titre, nom ou chiffre de l'habillage a-t-il des lettres coupées au bord ? (pas les textes de la vidéo commentée)
-JSON : {{"lu": "", "pays_montres": [], "erreur": true|false, "hors_sujet": true|false, "mauvaise_personne": true|false, "texte_coupe": true|false, "certitude": 0-100, "pourquoi": "une phrase"}}"""
+JSON : {{"lu": "", "pays_montres": [], "erreur": true|false, "hors_sujet": true|false, "photo_legendee": true|false, "mauvaise_personne": true|false, "texte_coupe": true|false, "certitude": 0-100, "pourquoi": "une phrase"}}"""
 
 
 def _hms(t: float) -> str:
@@ -142,6 +147,8 @@ def controler(demander, video, sujet: str, paroles=(), exclus=(), travail=None) 
             quoi = str(j.get("pourquoi") or x.get("pourquoi") or "")[:160]
             defaut = next((n for k, n in (("erreur", "page d’erreur à l’écran"), ("mauvaise_personne", "photo de la mauvaise personne"),
                                           ("hors_sujet", "image hors sujet")) if j.get(k) is True), "")
+            if defaut == "photo de la mauvaise personne" and j.get("photo_legendee") is not True:
+                defaut = ""                                       # carte de texte à côté du présentateur : normal
             if c >= SUR and not defaut and j.get("texte_coupe") is True:   # signalé, ne bloque pas (carte en train de glisser)
                 res["notes"].append(f"{_hms(t)} — texte coupé au bord : {quoi}")
             elif c >= SUR and defaut:
