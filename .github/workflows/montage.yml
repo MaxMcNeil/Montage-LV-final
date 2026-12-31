@@ -270,6 +270,8 @@ jobs:
           fi
 
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.run_attempt > 1 && github.event.repository.default_branch || '' }}   # « Re-run » : reprend le code à jour, jamais l'ancien
 
       - name: État de la release → ⏳ EN COURS
         if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'montage')
