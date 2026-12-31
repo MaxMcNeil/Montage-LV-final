@@ -145,6 +145,24 @@ def _noms(q: str) -> list[str]:
     return out
 
 
+def nom_seul(q: str, label: str = "") -> str:
+    """Le NOM de la personne, sans le contexte de la recherche : « Anthony Fauci Senate hearing testimony mask » → « Anthony Fauci ».
+    31/12/2026 : le dernier mot (« mask ») était pris pour le nom de famille → aucune photo n'était jamais trouvée."""
+    def nu(t):
+        t = re.sub(r"(?i)^(?:(?:dr|prof|pr|me|m|mr|mrs|ms|mme|sen|sénateur|senator|président|president|gouverneur|governor|docteur|doctor|maître)\.?\s+)+", "",
+                   re.sub(r"\([^)]*\)", " ", str(t or "")).split(",")[0].strip())
+        return re.sub(r"\s+", " ", t).strip()
+    lb, q0 = nu(label), nu(q)
+    if 2 <= len(lb.split()) <= 5 and _sans_accent(lb.split()[-1]).lower() in _sans_accent(q0).lower() and lb[:1].upper() == lb[:1] \
+            and not re.search(r"\s(?:et|and|e|و)\s", q0):
+        return lb
+    fin = re.sub(r"(?:\s+[a-zà-ÿ0-9]\S*)+$", "", q0) or q0        # mots de contexte en minuscules à la fin
+    if re.search(r"\s(?:et|and|e|و)\s", q0):
+        return fin
+    m = re.match(r"(?:[A-ZÀ-Ý][\w'’.-]*\s+){1,3}?[A-ZÀ-Ý][\w'’-]+(?=\s+[a-zà-ÿ0-9]|\s*$)", q0)
+    return m.group(0) if m else fin
+
+
 def _hors_sujet(c: dict) -> bool:
     txt = f"{c.get('img', '')} {c.get('page', '')}".lower()
     return any(x in txt for x in HORS_SUJET) or bool(MOTS_HORS.search(c.get("title") or ""))
@@ -299,7 +317,9 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
 
     def par_images():
         recherche = f"{q} {role}".strip() if personne and role else q
-        for c in _bing_images(recherche, lang) + (_bing_images(q, lang) if recherche != q else []):
+        cands = _bing_images(recherche, lang) + (_bing_images(q, lang) if recherche != q else [])
+        vus["images"] = len(cands)
+        for c in cands:
             if vus["ia"] >= 4:
                 break
             if bonne(c) and _telecharge(c["img"], dest, lang) and validee(c.get("title") or ""):
@@ -308,7 +328,9 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
         return None
 
     def par_articles():
-        for a in _bing_news(q, lang):
+        arts = _bing_news(q, lang)
+        vus["articles"] = len(arts)
+        for a in arts:
             c = {"title": a.get("title") or "", "page": a.get("page") or "", "img": ""}
             if not bonne(c):
                 continue
@@ -329,5 +351,6 @@ def photo_presse(query: str, lang: str, dest: Path, personne: bool | None = None
         if got:
             log.info("  photo presse « %s » → %s", q, got["credit"])
             return got
-    log.info("  pas de photo de presse pour « %s »", q)
+    log.info("  pas de photo de presse pour « %s » (%s image(s) et %s article(s) proposés par le moteur, %d regardé(s) par l'IA)", q,
+             vus.get("images", "?"), vus.get("articles", "?"), vus["ia"])
     return None

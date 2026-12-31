@@ -344,7 +344,7 @@ def main(argv=None) -> int:
                 if opts["images_web"] == "non":
                     continue
                 wl = [v.get("wiki_lang") or lang, lang]
-                img = wiki_image(v["query"], wl, work / "web" / f"wiki_{n}",
+                img = wiki_image(_pp.nom_seul(v["query"], v.get("label") or "") if kind == "person" else v["query"], wl, work / "web" / f"wiki_{n}",
                                  role=(v.get("sublabel") or "") if kind == "person" else "",
                                  personne=True if kind == "person" else None)
                 if not img and kind == "person":
@@ -355,6 +355,12 @@ def main(argv=None) -> int:
                     v["kind"] = kind = "figure"
                     v["source"] = "carte nom (pas de photo vérifiée de cette personne)"
                     log.info("  « %s » : pas de photo vérifiée → carte nom + fonction", nom_)
+                elif not img and opts.get("mode") == "commentaire" and (v.get("label") or v.get("text")):
+                    # commentaire : tu parles de cette affaire → sa carte (titre + précision), plutôt que rien
+                    data = {"text": v.get("label") or v.get("text"), "label": v.get("sublabel", ""), "sublabel": ""}
+                    v["kind"] = kind = "figure"
+                    v["source"] = "carte du sujet (pas de photo vérifiée)"
+                    log.info("  « %s » : pas de photo vérifiée → carte du sujet", data["text"])
                 elif not img:
                     log.info("  pas de photo de presse pour « %s »", v["query"])
                     continue
@@ -746,12 +752,14 @@ def main(argv=None) -> int:
             log.warning("habillage abandonné : %s", e)
     vis_ = plan["visuals"]
     if com_info and not com_info.get("erreur"):
-        # MODE COMMENTAIRE : la vidéo commentée occupe sa place TOUT le temps — aucune autre carte (photo, chiffre,
-        # citation) ni aucun autre extrait ne vient la remplacer ; seule la carte de fin reste
-        n_drop = len(vis_) + sum(1 for i in inserts if not i.get("commentaire"))
-        vis_, amb_fn = [], None
+        # MODE COMMENTAIRE (31/12/2026) : entre les passages, l'écran montre CE QUE TU DIS (photos, cartes, chiffres, phrases fortes) —
+        # plus jamais l'image arrêtée du passage suivant pendant une minute. Aucun AUTRE extrait vidéo que les passages du script
+        from .commentaire import suite_possible
+        x_c = next((x for x in att if x["name"] == com_info.get("video")), None)
         inserts = [i for i in inserts if i.get("commentaire")]
-        com_info["sans_cartes"] = n_drop
+        for i in inserts:        # place gardée juste après l'extrait : la vidéo continue sous ta voix
+            i["suite"] = suite_possible(i["clip"][1], com_info.get("bornes") or [], float((x_c or {}).get("duration") or 0))
+
     # étiquette rouge des bandeaux : un mot propre au sujet (accroche + chaque chapitre)
     from .motcle import mots as mots_cles
     m_ = mots_cles(ai, lang, [plan.get("hook") or plan.get("title") or ""] + [c["title"] for c in plan["chapters"]])
@@ -765,41 +773,28 @@ def main(argv=None) -> int:
     if com_info and not com_info.get("erreur"):
         try:
             from . import commentaire as COM
-            x_c = next((x for x in att if x["name"] == com_info.get("video")), None)
-            vl = (x_c.get("label") if x_c else "") or Path(str(com_info.get("video") or "")).stem.replace("_", " ")
-            from .render import _dims
-            panels = []
-            com_segs = [s_ for s_ in segs if s_.kind == "insert" and s_.insert.get("commentaire")]
-            for k, s_ in enumerate(com_segs):
-                p_ = s_.insert["passage"]
-                s_.insert["asset"]["_pause_panel"] = COM.panneau_pause(x_c["path"], p_, vl, orient, work, k,
-                                                                       _dims(s_.insert["asset"]))
-                panels.append(s_.insert["asset"]["_pause_panel"])
-            if com_segs:   # après le dernier passage : en pause sur sa dernière image, sans « à suivre »
-                p_ = dict(com_segs[-1].insert["passage"])
-                p_["start"] = max(float(p_["start"]), float(p_["end"]) - 1.2)
-                panels.append(COM.panneau_pause(x_c["path"], p_, vl, orient, work, len(com_segs),
-                                                _dims(com_segs[-1].insert["asset"]), titre=""))
-            n_p = COM.permanent(segs, panels)
-            com_info["plans"] = n_p
-            log.info("Commentaire : vidéo commentée en pause à côté de toi sur %d plan(s)", n_p)
+            for s_ in segs:                 # toi toujours à la même place, d'une carte à un passage
+                if s_.kind == "split":
+                    s_.side = "left"
+            segs, st_ = COM.animer(segs, x_c, orient, work, com_info.get("bornes") or [])
+            com_info["anime"] = st_
+            com_info["cartes"] = len({id(s_.panel) for s_ in segs if s_.kind == "split" and not s_.panel.get("persistent")})
+            log.info("Commentaire : la vidéo continue sous ta voix après %d passage(s) (%.0f s), image de la personne annoncée %d fois, "
+                     "%d carte(s) sur ce que tu dis", st_["suite"], st_["secondes"], st_["avant"], com_info["cartes"])
         except Exception as e:  # noqa: BLE001 - jamais bloquant : plans normaux
-            log.warning("Commentaire : vidéo en pause impossible (%s) — plans normaux entre les passages", e)
-            com_info["pause"] = f"vidéo en pause impossible ({type(e).__name__})"
+            log.warning("Commentaire : vidéo qui continue impossible (%s) — plans normaux entre les passages", e)
+            com_info["pause"] = f"la vidéo n'a pas pu continuer sous ta voix ({type(e).__name__})"
     if com_info is not None:   # PLAN.md : ce que chaque « écoutez ça » a lancé
         nb_ = brand.setdefault("notes", [])
         if com_info.get("erreur"):
             nb_.append("🎬 MODE COMMENTAIRE : " + com_info["erreur"])
         else:
             nb_.append(f"🎬 MODE COMMENTAIRE : « {com_info.get('video')} » — {sum(1 for i in com_info['items'] if i['inserted'])}"
-                       f"/{com_info['passages']} passage(s) joué(s), vidéo en pause à côté de toi sur "
-                       f"{com_info.get('plans', 0)} plan(s)" + (f" ⚠ {com_info['pause']}" if com_info.get("pause") else ""))
+                       f"/{com_info['passages']} passage(s) joué(s) ; la vidéo continue sans son sous ta voix "
+                       f"{(com_info.get('anime') or {}).get('suite', 0)} fois, puis {com_info.get('cartes', 0)} carte(s) / photo(s) sur ce que tu dis" + (f" ⚠ {com_info['pause']}" if com_info.get("pause") else ""))
             for it in com_info["items"]:
                 nb_.append(f"   · « {it['phrase']} » à {tc(it['t0'])} → " + (
                     f"passage {it.get('n')} « {it.get('titre') or ''} » ({it['why']})" if it["inserted"] else f"rien : {it['why']}"))
-            if com_info.get("sans_cartes"):
-                nb_.append(f"   · {com_info['sans_cartes']} autre(s) carte(s) / extrait(s) non posé(s) : la vidéo commentée garde "
-                           "sa place tout le temps")
             for p_ in com_info.get("oublies") or []:
                 nb_.append(f"   ⚠ passage {p_.get('n')} « {p_.get('titre') or ''} » jamais lancé (aucun « écoutez ça » pour lui)")
     n_amb = sum(1 for c in chosen if c.get("ambient"))
@@ -2064,7 +2059,8 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
             v = s.panel["v"]
             if v.get("kind") == "commentaire":   # vidéo commentée en pause à côté de toi (mode commentaire)
                 tit = v.get("label") or ""
-                L.append(f"| {tc(s.out0)} → {tc(s.out0 + s.dur)} | ⏸ Vidéo commentée en pause{(' : ' + tit) if tit else ''} "
+                quoi = "▶ La vidéo commentée continue, sans son" if v.get("type") == "suite" else "Image du passage que tu annonces"
+                L.append(f"| {tc(s.out0)} → {tc(s.out0 + s.dur)} | {quoi}{(' : ' + tit) if tit else ''} "
                          f"| à côté de toi | (tu parles) | vidéo commentée |")
                 continue
             what = {"person": "Photo (personne)", "place": "Photo (lieu)", "thing": "Photo", "event": "Photo (événement)",
