@@ -120,6 +120,80 @@ def choisir(demander_json, words: list, sents: list, lang: str, debut_s: float =
     return out if len(out) >= 2 else []
 
 
+# VIDÉO COURTE (02/01/2027, Build Video) : UNE seule phrase, la plus forte — plusieurs feraient répéter la vidéo à elle-même
+COURTE_MIN_S, COURTE_MAX_TOTAL = 25.0, 178.0                # trop court pour reprendre une phrase ; au-delà de 3 min ce n'est plus un Short
+PROMPT_COURTE = """Voici ce que dit l'auteur d'une vidéo COURTE (langue : {lang}), phrase par phrase, avec le numéro de chaque phrase.
+On veut faire entendre, avant tout le reste, UN SEUL bout : la parole la plus dure, la plus choquante qu'IL prononce, pour que personne ne parte.
+Le bout :
+- COPIÉ MOT POUR MOT, mots qui se suivent, {mots} mots ; un sens complet à lui seul (jamais un début ou une fin de phrase coupés, jamais un « il » ou un « ça »
+  que personne ne peut comprendre) ;
+- dur par ce qu'il dit : un fait qui glace, un chiffre, une conséquence pour les gens, un verdict, une question qui dérange. Jamais une phrase tiède, une annonce
+  (« écoutez ça », « regardez »), une salutation, une citation d'un auteur célèbre, ni un texte qu'il lit ou attribue à quelqu'un ;
+- il sort de son contexte : s'il accuse une personne ou une entreprise NOMMÉE, garde les mots qui attribuent (« selon… », « d'après… »), sinon choisis-en un autre ;
+  il ne fait jamais dire à l'auteur autre chose que ce qu'il dit dans la vidéo.
+"debut" : note de 0 à 10 de la PREMIÈRE phrase de la vidéo comme accroche (« {premiere} »), sans indulgence.
+"bouts" : 1 à 3 propositions, la meilleure d'abord, avec "fort" (LE mot qui frappe le plus, copié) et "note" (0 à 10). Moins de 7 : ne le donne pas.
+Réponds en JSON : {{"debut": n, "bouts": [{{"phrase": numéro, "texte": "…", "fort": "…", "note": n}}]}}
+
+{phrases}"""
+
+
+def choisir_courte(demander_json, words: list, sents: list, lang: str) -> tuple:
+    """([un bout] ou [], raison). Rien si la vidéo commence déjà par plus fort, ou si rien n'est assez fort."""
+    if len(sents) < 4 or len(words) < 35:
+        return [], "trop peu de paroles"
+    d0 = words[0]["t0"] + 5.0                               # la phrase reprise ne doit pas être entendue deux fois de suite
+    ok = [s for s in sents[1:-1] if s["t0"] >= d0 and len(s["text"].split()) >= 3]      # la dernière phrase, c'est ta chute : gardée intacte
+    if not ok:
+        return [], "trop peu de paroles"
+    fin = sents[-1]["t0"] + 0.05
+    j = demander_json(PROMPT_COURTE.format(lang=lang, mots="3 à 9" if lang != "ar" else "3 à 7", premiere=sents[0]["text"][:200],
+                                           phrases="\n".join(f"[{s['i']}] {s['text']}" for s in ok)))
+    if not isinstance(j, dict):
+        return [], "réponse IA illisible"
+    try:
+        debut = float(j.get("debut") or 0)
+    except (TypeError, ValueError):
+        debut = 0.0
+    toks = [(x, k) for k, w in enumerate(words) for x in _jet(str(w["w"]))]
+    vus = 0
+    for b in j.get("bouts") or []:
+        try:
+            texte, note = str(b.get("texte") or ""), float(b.get("note") or 0)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if note < 7 or not texte.strip() or ANNONCE.search(texte):
+            continue
+        vus += 1
+        if debut >= note:
+            return [], "ta première phrase est déjà la plus forte"
+        r = _trouver(texte, toks, [])
+        if not r:
+            continue
+        a, z = r
+        t0, t1 = words[a]["t0"], words[z]["t1"]
+        if t0 < d0 or t1 > fin or not (MIN_S * 0.8 <= t1 - t0 <= MAX_S):
+            continue
+        av = words[a - 1]["t1"] if a else t0 - 1
+        ap = words[z + 1]["t0"] if z + 1 < len(words) else t1 + 1
+        return [{"w0": a, "w1": z, "a": max(t0 - 0.07, (av + t0) / 2), "b": min(t1 + 0.14, (ap + t1) / 2), "note": note,
+                 "mots": [(str(w["w"]).strip(), w["t0"]) for w in words[a:z + 1]], "fort": norm(str(b.get("fort") or ""))}], ""
+    return [], "phrase choisie introuvable mot pour mot, ou trop longue" if vus else "aucune phrase assez forte"
+
+
+def preparer_courte(demander_json, src, words: list, sents: list, lang: str, work) -> tuple:
+    """(Collage d'une seule phrase ou None, note). Ne lève jamais d'erreur."""
+    try:
+        b, pourquoi = choisir_courte(demander_json, words, sents, lang)
+        if not b:
+            return None, f"💥 vidéo courte : pas de phrase choc ajoutée ({pourquoi})"
+        c = Collage(src, b, work)
+        return c, f"💥 vidéo courte : ta phrase la plus forte au début ({c.duree:.1f} s) : « {c.textes()[0]} »"
+    except Exception as e:  # noqa: BLE001
+        log.warning("phrase choc impossible (%s) : vidéo sans elle", e)
+        return None, f"⚠ phrase choc impossible ({type(e).__name__}) : vidéo gardée telle quelle"
+
+
 # ------------------------------------------------------------------ 2. les papiers
 def _dechire(w: int, h: int, rng, amp: float = 7.0) -> Image.Image:
     """Masque d'un papier déchiré (bords irréguliers)."""
@@ -607,6 +681,7 @@ def main(argv=None) -> int:
     ap.add_argument("--langue", default="")
     ap.add_argument("--fiches", nargs="*", default=[], help="fichiers texte dont les chapitres sont à décaler")
     ap.add_argument("--work", default="/tmp/collage")
+    ap.add_argument("--courtes", action="store_true", help="vidéo courte (Short) : UNE phrase choc au début (Build Video) ; sans cette option, rien")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     notes = []
@@ -629,7 +704,11 @@ def main(argv=None) -> int:
             if not v.exists():
                 continue
             i = probe(v)
-            if float(i["duration"]) < 100 or (i["h"] > i["w"] and float(i["duration"]) <= 180):
+            courte = float(i["duration"]) < 100 or (i["h"] > i["w"] and float(i["duration"]) <= 180)
+            if courte and a.courtes and not COURTE_MIN_S <= float(i["duration"]) <= COURTE_MAX_TOTAL - MAX_S:
+                notes.append(f"{v.name} : vidéo de {float(i['duration']):.0f} s → pas de phrase choc ajoutée (moins de {COURTE_MIN_S:.0f} s, ou elle dépasserait 3 min)")
+                continue
+            if courte and not a.courtes:
                 notes.append(f"{v.name} : vidéo courte (Short) → pas de collage")
                 continue
             sp = load_json(a.spec.replace("{nom}", v.stem.replace("explainer-", "")), {}) if a.spec else {}
@@ -648,7 +727,11 @@ def main(argv=None) -> int:
                 if f:
                     t = blanc_apres(words, f)
                     debut = t - words[0]["t0"] + 15
-            c, note = preparer(demander, a.images if a.images and Path(a.images).exists() else v, words, sents, lang, Path(a.work) / v.stem, decor, lus, debut)
+            image = a.images if a.images and Path(a.images).exists() else v
+            if courte:
+                c, note = preparer_courte(demander, image, words, sents, lang, Path(a.work) / v.stem)
+            else:
+                c, note = preparer(demander, image, words, sents, lang, Path(a.work) / v.stem, decor, lus, debut)
             if c and not inserer(v, c, t):
                 c, note = None, "⚠ collage préparé mais non posé (assemblage refusé) : vidéo gardée telle quelle"
             notes.append(f"{v.name} — {note}")
