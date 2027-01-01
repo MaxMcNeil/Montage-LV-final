@@ -110,6 +110,7 @@ class _MiniGemini:
                 try:
                     r = requests.post(self.URL.format(m=m), params={"key": k}, timeout=timeout, json={
                         "contents": [{"role": "user", "parts": parts}],
+                        "safetySettings": [{"category": c, "threshold": "BLOCK_NONE"} for c in ("HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")],
                         "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}})
                 except requests.RequestException as e:
                     last = str(e)

@@ -102,7 +102,7 @@ def prompt(x: dict, ar: bool, pays: str = "") -> str:
         "Aucun aspect IA : pas de peau lisse, pas de couleurs fluo, mains correctes à 5 doigts.",
         "À LAISSER VIDE : le coin en bas à droite (YouTube y pose la durée). Rien d'important à moins de 5 % des bords.",
         "INTERDIT : tout autre texte, logo, filigrane, bordure, flèche, emoji, sang, personne connue ou réelle"
-        + (", symbole religieux" if ar else "") + ", plusieurs images collées ensemble.",
+        + ", plusieurs images collées ensemble.",
     ])
 
 
@@ -122,7 +122,7 @@ def fabriquer(demander, titre: str, contexte: str = "", ar: bool = False) -> dic
                 return j
         return None
     j = ia(CREER.format(chaine="Gulf Think-Tank (pays du Golfe, en arabe)" if ar else "Le Journal du NON (public français et européen)",
-                        regle_ar="\nChaîne arabe : aucun symbole religieux, aucun roi, prince ou dirigeant ; le pays se reconnaît au décor et aux vêtements." if ar else "", **k))
+                        regle_ar="\nChaîne arabe : aucun sujet interdit, le pouvoir et la religion peuvent être montrés (palais, trône, bureau de dirigeant, lieu, symbole, silhouette anonyme en tenue de pouvoir) ; le pays se reconnaît au décor et aux vêtements." if ar else "", **k))
     idees = _bonnes(j, ar)
     pays = str((j or {}).get("pays") or "").lower()[:2]
     if idees:
