@@ -639,6 +639,13 @@ def _opener_framed(seg, ctx: Ctx, out: Path, pa: Path, pb: Path, mode: str, open
 def render_insert(seg, ctx: Ctx, out: Path, prev_t: float, next_t: float, k: int):
     ins = seg.insert["asset"]
     N = seg.n
+    if seg.insert.get("collage"):      # 💥 collage choc : déjà dessiné plein cadre, au format demandé
+        g = Graph()
+        i_ = g.inp("-i", ins["collage"].video(ctx.W, ctx.H))
+        g.add(f"[{i_}:v]fps={FPS},setsar=1,setpts=N/{FPS}/TB,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={N},format=yuv420p,"
+              f"{ctx.ass_tail(seg.out0)}[out]")
+        g.run(out, N, "out", out.with_suffix(".txt"))
+        return
     opener = bool(seg.insert.get("opener"))
     pa = freeze(ctx, prev_t, ctx.work / f"freeze_{k}_a.png")
     pb = freeze(ctx, next_t, ctx.work / f"freeze_{k}_b.png")
@@ -986,6 +993,8 @@ def build_audio(segs, main_wav: Path, out: Path, sfx: bool, chapter_times: list)
         for k, s in enumerate(segs):
             if s.kind == "split" and isinstance(s.panel, dict) and s.panel.get("ambient"):
                 continue   # carte d'habillage (ta phrase / chiffre) : en silence, jamais de « whoosh » à répétition
+            if s.kind == "insert" and s.insert.get("collage"):
+                continue   # le collage a déjà ses propres sons (sourds, très bas)
             if s.kind in ("split", "insert"):
                 marks.append((s.out0 + (0.12 if s.kind == "split" else 0.0), k))
                 marks.append((s.out0 + s.dur - 0.45, k + 1000))

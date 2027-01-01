@@ -190,7 +190,7 @@ def tighten_inserts(pts: list, keep: list, words: list, sil: list, voice_free=No
 
 def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, orient, opener=None,
              sil=None, voice_free=None, energy=None, stats=None, outro=None, outro_dur: float = 5.5,
-             env=None, min_start: float = 0.0, ambient=None) -> tuple[list, list]:
+             env=None, min_start: float = 0.0, ambient=None, collage=None) -> tuple[list, list]:
     """visuals : [{..., "asset": panneau}], inserts : [{"after": i, "asset": extrait}].
     Retourne (segments, panneaux_retenus)."""
     if not keep:
@@ -497,6 +497,8 @@ def schedule(words, sents, keep, visuals, inserts, chapters, total_src, opts, or
         else:
             split_segs.append(s)
     segs = split_segs
+    if collage:  # 💥 tes paroles les plus dures, juste après les extraits d'ouverture (ou tout au début s'il n'y en a pas)
+        segs.insert(0, Segment("insert", insert={"t": keep[0][0], "after": -1, "asset": collage, "opener": True, "collage": True}))
     if opener:  # ouverture choc : le passage le plus fort de l'extrait joint, avant que tu apparaisses
         segs.insert(0, Segment("insert", insert={"t": keep[0][0], "after": -1, "asset": opener, "opener": True}))
     # 6) durées en images
