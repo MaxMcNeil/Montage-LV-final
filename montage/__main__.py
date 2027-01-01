@@ -761,15 +761,44 @@ def main(argv=None) -> int:
         for i in inserts:        # place gardée juste après l'extrait : la vidéo continue sous ta voix
             i["suite"] = suite_possible(i["clip"][1], com_info.get("bornes") or [], float((x_c or {}).get("duration") or 0))
 
+    # titres en bas de l'écran : relus avec ce que tu dis à cet instant (jamais un titre de sommaire)
+    if plan["chapters"] and not plan.get("_podcast"):
+        from .titres import corriger as titres_justes
+        try:
+            n_ = titres_justes(ai, lang, sents, plan["chapters"], plan.get("title") or plan.get("hook") or "")
+            if n_:
+                brand.setdefault("notes", []).append("🏷 titres relus avec ta voix : " + " ; ".join(n_))
+        except Exception as e:  # noqa: BLE001 - jamais bloquant
+            log.warning("relecture des titres impossible : %s", e)
     # étiquette rouge des bandeaux : un mot propre au sujet (accroche + chaque chapitre)
     from .motcle import mots as mots_cles
     m_ = mots_cles(ai, lang, [plan.get("hook") or plan.get("title") or ""] + [c["title"] for c in plan["chapters"]])
     plan["mot"] = m_[0]
     for c, x in zip(plan["chapters"], m_[1:]):
         c["mot"] = x
+    # 💥 COLLAGE CHOC : après les extraits d'ouverture, quelques secondes de TES paroles les plus dures (jamais pour un Short)
+    collage_, doc_lu = None, None
+    if (os.environ.get("COLLAGE_CHOC") or "oui").strip().lower() != "non" and words and sents and words[-1]["t1"] - words[0]["t0"] >= float(os.environ.get("COLLAGE_MIN_S", "100")):
+        from . import collage_choc as CC
+        decor_, lus_ = [], []
+        doc_json_ = Path(os.environ.get("COMMENTAIRE_DOCUMENT", "input/document/commentaire-document.json"))
+        if doc_json_.exists():     # PDF / photo commentés : le document en morceaux derrière tes mots ; placé après ta lecture du choc d'ouverture
+            try:
+                dd_ = json.loads(doc_json_.read_text(encoding="utf-8"))
+                decor_, lus_ = CC.pages_document(dd_, doc_json_.parent / "pages")
+                doc_lu = CC.fin_ouverture(dd_, words)
+            except Exception as e:  # noqa: BLE001
+                log.warning("collage : document non repris (%s)", e)
+        com_, note_ = CC.preparer(lambda q: ai.json(q), vsrc, words, sents, lang, work / "collage", decor_, lus_, debut_s=(doc_lu - words[0]["t0"] + 15) if doc_lu else 20.0)
+        brand.setdefault("notes", []).append(note_)
+        if com_:
+            collage_ = {"collage": com_, "duration": com_.duree, "audio": str(com_.son(src)), "source": "tes propres paroles"}
+            if doc_lu:
+                inserts = list(inserts) + [{"after": next((s_["i"] for s_ in sents if s_["t1"] >= doc_lu - 0.05), 0), "asset": collage_, "collage": True,
+                                            "forced_t": CC.blanc_apres(words, doc_lu), "exact": True}]
     segs, chosen = schedule(words, sents, keep, vis_, inserts, plan["chapters"], info["duration"], opts, orient,
                             opener=opener, sil=sil_all, voice_free=voice_free, energy=energy, stats=zstats,
-                            outro=outro_v, env=env_son, min_start=b0, ambient=amb_fn)
+                            outro=outro_v, env=env_son, min_start=b0, ambient=amb_fn, collage=None if doc_lu else collage_)
     # MODE COMMENTAIRE : la vidéo commentée reste à l'écran, en pause sur le passage qui va suivre
     if com_info and not com_info.get("erreur"):
         try:
@@ -826,6 +855,9 @@ def main(argv=None) -> int:
     log.info("Ligne de temps : %d segments, %.0f s → %.0f s ; extraits prévus %d, insérés %d", len(segs), info["duration"],
              total, len(inserts), sum(1 for s in segs if s.kind == "insert" and not s.insert.get("opener")))
 
+    for s_ in segs:
+        if s_.kind == "insert" and s_.insert.get("collage"):
+            (work / "collage-place.json").write_text(json.dumps([s_.out0, s_.out0 + s_.dur]), encoding="utf-8")
     # 6) textes à l'écran
     face = face_center(vsrc)
     log.info("Visage : %s (%.2f, %.2f)", "trouvé" if face["found"] else "non trouvé (cadrage centré)", face["cx"], face["cy"])
@@ -836,7 +868,7 @@ def main(argv=None) -> int:
         if main_ and o_ == "v" and hv_theme:
             sub.theme = hv_theme          # habillage vertical : textes à leurs places (jamais sous l'interface YouTube)
         sub.no_caps = opts["sous_titres"] == "non"
-        h0 = (segs[0].dur + 0.25) if opener and segs and segs[0].kind == "insert" else 0.25
+        h0 = sum(x.dur for x in segs[:2] if x.kind == "insert" and x.insert.get("opener")) + 0.25
         hook_end = h0 + 4.2 if plan.get("hook") else 0.0
         if plan.get("hook"):
             sub.hook(plan["hook"], h0, hook_end, plan.get("mot", ""))
@@ -844,7 +876,7 @@ def main(argv=None) -> int:
         for i, c in enumerate(plan["chapters"]):
             t = out_time(segs, sents[c["s"]]["t0"]) if c["s"] < len(sents) else None
             # le 1er chapitre est couvert par l'accroche ; jamais deux textes en même temps
-            if t is None or i == 0 or c["s"] <= (sents[0]["i"] if sents else 0) or t < h0 + 1.0 or t > total - 12:
+            if t is None or i == 0 or c.get("cache") or c["s"] <= (sents[0]["i"] if sents else 0) or t < h0 + 1.0 or t > total - 12:
                 continue
             if t < hook_end + 0.4:
                 t = hook_end + 0.4
@@ -859,7 +891,7 @@ def main(argv=None) -> int:
                 sub.chapter(t, c["title"], c.get("mot", ""), dur=dur)   # (plateau : le chapitre est dans la carte à côté de toi)
             chap_times.append(t)
         for s in segs:
-            if s.kind == "insert":
+            if s.kind == "insert" and not s.insert.get("collage"):
                 sub.insert(s.out0, s.dur, s.insert["asset"], subtitles=opts["sous_titres"] != "non")
         if opts["sous_titres"] != "non":
             emph = {norm(w) for ws in plan.get("emphasis", {}).values() for w in ws for w in [w] if norm(w)}
@@ -919,6 +951,11 @@ def main(argv=None) -> int:
         from .voix_studio import apply as studio
         main_wav, audio_note = studio(src, main_wav, work)
         log.info("Voix : %s", audio_note)
+    if collage_:           # même voix que le reste du montage (studio, niveau)
+        try:
+            collage_["audio"] = str(collage_["collage"].son(main_wav))
+        except Exception as e:  # noqa: BLE001
+            log.warning("collage : voix traitée indisponible (%s)", e)
     # carte de fin : le petit générique « info » à son arrivée (en plus du souffle et de la nappe des cartes)
     aud = build_audio(segs, main_wav, work / "mix.wav", opts["effets_sonores"] != "non", list(chap_times) + outro_t)
     # « logo incrusté » écrit dans le fichier : Push-overlay (Shorts) n'ajoute alors pas un 2e petit logo
@@ -1002,6 +1039,17 @@ def main(argv=None) -> int:
                 if restore_com:
                     restore_com()
         log.info("Version verticale : %s", vert_note)
+    # 💥 les Shorts enchaînés ne sont JAMAIS cherchés dans le collage : version pour les Shorts sans lui
+    if collage_ and chained and not deux and opts.get("mode") != "commentaire":
+        from .collage_choc import sans_collage
+        place_ = next(((s_.out0, s_.out0 + s_.dur) for s_ in segs if s_.kind == "insert" and s_.insert.get("collage")), None)
+        v_ = outd / "montage-shorts-vertical.mp4"
+        if place_ and (v_.exists() or orient == "v"):
+            try:
+                ok_ = sans_collage(v_ if v_.exists() else final, v_, *place_)
+                log.info("Shorts : version %s", "sans le collage prête" if ok_ else "avec le collage gardée")
+            except Exception as e:  # noqa: BLE001 - jamais bloquant
+                log.warning("Shorts : collage non retiré (%s)", e)
     log.info("%s", ai.usage_line())
 
     # 8) contrôle qualité automatique, puis rapport : quoi / où / quand
@@ -1899,7 +1947,7 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
     if plan.get("_opener_note"):
         L.append(f"- ⚡ {plan['_opener_note']}")
     if plan.get("hook"):
-        h0 = segs[0].dur if segs and segs[0].kind == "insert" and segs[0].insert.get("opener") else 0.0
+        h0 = sum(x.dur for x in segs[:2] if x.kind == "insert" and x.insert.get("opener"))
         L.append(f"- Accroche ({tc(h0)} → {tc(h0 + 3.5)}) : « {plan['hook']} »")
     if kw_info is not None:
         its = kw_info["items"]
@@ -2042,12 +2090,13 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
                  + "\n")
     if plan.get("chapters"):
         L.append("**Chapitres** (à coller dans la description) :\n```")
-        L.append("0:00 " + (plan["chapters"][0]["title"] if plan["chapters"] and plan["chapters"][0]["s"] == 0 else "Introduction"))
+        c0_ = plan["chapters"][0]
+        L.append("0:00 " + (c0_["title"] if c0_["s"] == 0 and not c0_.get("cache") else (plan.get("hook") or plan.get("title") or "Introduction")))
         last = 0.0
         for i, c in enumerate(plan["chapters"]):
             t = out_time(segs, sents[c["s"]]["t0"]) if c["s"] < len(sents) else None
             # YouTube : le 1er chapitre est toujours 0:00 (déjà écrit), puis au moins 10 s entre deux chapitres
-            if t is None or (i == 0 and plan["chapters"][0]["s"] == 0) or t < last + 10:
+            if t is None or c.get("cache") or (i == 0 and plan["chapters"][0]["s"] == 0) or t < last + 10:
                 continue
             L.append(f"{tc(t)} {c['title']}")
             last = t
@@ -2075,6 +2124,10 @@ def write_report(outd, plan, segs, chosen, sents, info, total, lang, opts, att, 
             a = s.insert["asset"]
             said = sents[s.insert["after"]]["text"][:110] if 0 <= s.insert["after"] < len(sents) else ""
             tr = " (sous-titres traduits)" if a.get("translated") else ""
+            if s.insert.get("collage"):
+                L.append(f"| {tc(s.out0)} → {tc(s.out0 + s.dur)} | **💥 Collage choc** | plein écran | tes paroles les plus dures : "
+                         + " / ".join(f"« {x} »" for x in a["collage"].textes()) + " | ta voix |")
+                continue
             if s.insert.get("opener"):
                 L.append(f"| {tc(s.out0)} → {tc(s.out0 + s.dur)} | **Ouverture choc**{tr} | dans un cadre à côté de toi (jamais en plein écran), avant que tu "
                          f"parles | passage le plus fort de l'extrait | {a.get('source', '—')} |")

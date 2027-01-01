@@ -32,7 +32,8 @@ Signale UNIQUEMENT les images où il y a un vrai problème, visible et prouvé :
   l'inverse), un métier ou une époque incompatibles, ou aucun visage visible (tête coupée) ;
   ATTENTION : l'homme filmé dans son cadre (ou plein écran) devant son décor, présent sur presque toutes les images, est LE PRÉSENTATEUR :
   une carte de TEXTE à côté de lui (nom + fonction, sans photo) parle de quelqu'un d'autre et n'est PAS une légende de son visage. Le titre
-  au-dessus d'une vidéo commentée dit de QUI vient cette vidéo, pas qui y apparaît. Ces deux cas sont normaux ;
+  au-dessus d'une vidéo commentée dit de QUI vient cette vidéo, pas qui y apparaît. Vers le début, un COLLAGE voulu : photo du présentateur en noir et
+  blanc, papier déchiré, et SES mots en gros (parfois incomplets, ils arrivent un par un, même un nom) : ce n'est pas une légende. Tout cela est normal ;
 - "texte_coupe" : un titre, un nom ou un chiffre de l'habillage est coupé au bord (lettres manquantes) — pas les textes dans la vidéo commentée.
 Ce n'est PAS un problème : un pays cité par la voix, une carte ou un titre animé, une image d'ambiance sans texte, le présentateur,
 une personne que tu ne connais pas, la vidéo commentée qui passe dans un cadre, une image sombre ou une transition. Dans le doute,

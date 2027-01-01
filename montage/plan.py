@@ -39,7 +39,9 @@ Décide :
    "tags" : 12 à 18 mots-clés de recherche YouTube (1 à 4 mots chacun, sans # ni virgule) : sujets, lieux, personnes
    et organisations CITÉS. "hashtags" : 3 à 5 hashtags sans espace, du plus précis au plus général, seulement le sujet
    et les lieux réels (jamais de hashtag de tendance sans rapport).
-3. "chapters" : {chapters_rule} — [{{"s": numéro de la 1re phrase, "title": "2 à 5 mots"}}]. La 1re commence à la phrase 0.
+3. "chapters" : {chapters_rule} — [{{"s": numéro de la 1re phrase, "title": "3 à 8 mots, 48 caractères au plus"}}]. La 1re commence à la phrase 0.
+   Chaque titre dit LE FAIT précis que l'auteur énonce dans cette phrase-là et la suivante, comme un titre de journal (« Les hôpitaux défient les juges »).
+   INTERDIT : les titres de sommaire (« Précédents historiques », « Questions financières », « Projet de loi et libertés », « Introduction »).
 4. "visuals" : ce qui apparaît À CÔTÉ de l'auteur pendant qu'il parle. UNIQUEMENT quand ce qui est dit l'appelle
    précisément (un nom prononcé, un lieu, une institution, un chiffre, un article de presse évoqué).
    Jusqu'à un visuel toutes les {every} secondes de parole — mais UNIQUEMENT en totale concordance avec la phrase

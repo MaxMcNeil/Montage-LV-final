@@ -634,6 +634,14 @@ def appliquer(video: Path, data: dict, pages_dir: Path, work: Path, suite: str =
     work.mkdir(parents=True, exist_ok=True)
     words = _transcrire(video, work, data.get("langue") or "")
     evs = evenements(data, words, duree)
+    try:      # 💥 collage choc déjà dans la vidéo : le document ne se pose jamais par-dessus
+        c0, c1 = json.loads((work / "collage-place.json").read_text(encoding="utf-8"))
+        evs = [e for e in evs if not c0 - 0.1 <= e["debut"] < c1]
+        for e in evs:
+            if e["debut"] < c0 < e["fin"]:
+                e["fin"] = c0
+    except (OSError, ValueError):
+        pass
     if suite:
         prolonger(evs, duree, *(float(x) for x in suite.split(",")))
     nb_c = sum(1 for e in evs if e["type"] == "citation")
