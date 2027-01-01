@@ -131,3 +131,50 @@ def test_titres_sans_ia(r):
     c[2]["s"] = 10
     titres.corriger(Faux(r), "fr", s, c, "")
     assert c[0]["cache"] and c[1]["cache"] and not c[2].get("cache")
+
+
+# ------------------------------------------------------------------ vidéo courte : UNE seule phrase (02/01/2027, Build Video)
+CFR = ["Ce matin je suis allé à l'hôpital.", "Il y avait beaucoup de monde partout.", "On laisse mourir les gens dans un couloir.", "Et moi je regardais ça sans bouger.",
+       "Vingt médecins sont partis le même jour.", "Alors dites-moi, c'est qui le prochain ?"]
+CAR = ["اليوم رحت إلى المستشفى مع أبي.", "كان فيه ناس كثير في كل مكان.", "يتركون الناس تموت في الممر.", "وأنا كنت أشوف وما أقدر أتحرك.", "عشرون طبيبا تركوا المستشفى في يوم.", "طيب قولوا لي مين الجاي؟"]
+
+
+def _court(j, ph=CFR, lg="fr"):
+    w = voix(ph)
+    return K.choisir_courte(lambda q: j, w, sentences([dict(x) for x in w]), lg)
+
+
+def test_courte_une_seule_phrase():
+    b, _ = _court({"debut": 3, "bouts": [{"texte": "On laisse mourir les gens", "fort": "mourir", "note": 9}, {"texte": "Vingt médecins sont partis", "fort": "Vingt", "note": 8}]})
+    assert len(b) == 1 and [m for m, _ in b[0]["mots"]] == "On laisse mourir les gens".split()
+    b, _ = _court({"debut": 2, "bouts": [{"texte": "يتركون الناس تموت في الممر", "fort": "تموت", "note": 9}]}, CAR, "ar")
+    assert len(b) == 1
+
+
+@pytest.mark.parametrize("j", [{"debut": 9, "bouts": [{"texte": "On laisse mourir les gens", "fort": "x", "note": 9}]}, {"debut": 1, "bouts": [{"texte": "jamais dit par lui", "note": 10}]},
+                               {"debut": 1, "bouts": [{"texte": "c'est qui le prochain", "note": 10}]}, {"debut": 1, "bouts": [{"texte": "allé à l'hôpital", "note": 10}]},
+                               {"debut": 1, "bouts": [{"texte": "On laisse mourir les gens", "note": 5}]}, {"debut": 1, "bouts": ["x", None]}, None, "texte", {}])
+def test_courte_rien_plutot_que_mauvais(j):
+    b, pourquoi = _court(j)
+    assert b == [] and pourquoi
+
+
+@pytest.mark.parametrize("option,ajout", [(["--courtes"], True), ([], False)])
+def test_courte_en_entier(option, ajout, tmp_path, monkeypatch):
+    from montage import ai as IA
+    from montage.util import probe
+    v = tmp_path / "final.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=35", "-f", "lavfi", "-i", "sine=f=180:d=35", "-shortest",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(v)], check=True)
+    d = float(probe(v)["duration"])
+    (tmp_path / "t.json").write_text(json.dumps({"lang": "ar", "words": voix(CAR)}), encoding="utf-8")
+
+    class Faux:
+        def json(self, q):
+            return {"debut": 2, "bouts": [{"texte": "يتركون الناس تموت في الممر", "fort": "تموت", "note": 9}]}
+    monkeypatch.setattr(IA, "AI", Faux)
+    K.main([str(v), "--mots", str(tmp_path / "t.json"), "--work", str(tmp_path / "w"), *option])
+    p = float(probe(v)["duration"]) - d
+    assert (1.0 < p < 4.0) if ajout else abs(p) < 0.05
+    if ajout and Path("/tmp/voir").exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(p - 0.25), "-i", str(v), "-frames:v", "1", "-vf", "scale=450:-2", "/tmp/voir/court.png"], check=True)
