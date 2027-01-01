@@ -587,6 +587,19 @@ def evenements(data: dict, words: list, duree: float) -> list:
         evs.append({"type": "renvoi", "page": r["page"], "lignes": [dict(l, rtl=rtl) for l in r["lignes"]], "extrait": r["extrait"],
                     "lu": r["extrait"], "debut": d0, "fin": d1, "lecture0": d0})
         pris.append((d0 - 0.4, d1 + 0.4))
+    # 🎭 SCÈNES ARTISTIQUES (01/01/2027, facultatif) : petits films originaux livrés avec le script, posés plein écran pile sur tes mots.
+    # Jamais sur une citation ; un renvoi au document qui gêne cède sa place. Pas de « scenes » dans le json → rien ne change.
+    cits = [(e["debut"] - 0.3, e["fin"] - 0.5) for e in evs if e["type"] == "citation"]      # jusqu'à ton dernier mot lu
+    for s in data.get("scenes") or []:
+        a = aligner(s["dit"], voix, 0.0, seuil=0.8, interdit=cits)
+        if not a:
+            continue
+        d0 = max([0.0, a["t0"] - 0.2] + [x1 + 0.52 for x0, x1 in cits if x0 <= a["t0"] - 0.2 <= x1 + 0.5])   # juste après une citation : elle finit d'abord
+        d1 = min([duree, d0 + float(s.get("duree") or 4)] + [x0 for x0, _ in cits if x0 > d0])
+        if d1 - d0 < 2.0 or any(x0 <= d0 <= x1 for x0, x1 in cits) or any(e["type"] == "scene" and d0 < e["fin"] and e["debut"] < d1 for e in evs):
+            continue
+        evs = [e for e in evs if e["type"] != "renvoi" or e["fin"] <= d0 or e["debut"] >= d1]
+        evs.append({"type": "scene", "fichier": s["fichier"], "lu": s["dit"], "debut": d0, "fin": d1, "lecture0": d0})
     evs.sort(key=lambda e: e["debut"])
     for a, b in zip(evs, evs[1:]):                  # jamais deux affichages l'un sur l'autre
         if a["fin"] > b["debut"] - 0.05:
@@ -645,16 +658,30 @@ def appliquer(video: Path, data: dict, pages_dir: Path, work: Path, suite: str =
     if suite:
         prolonger(evs, duree, *(float(x) for x in suite.split(",")))
     nb_c = sum(1 for e in evs if e["type"] == "citation")
-    nb_r = len(evs) - nb_c
+    nb_s = sum(1 for e in evs if e["type"] == "scene")
+    nb_r = len(evs) - nb_c - nb_s
     print(f"📄 {video.name} : {nb_c} citation(s) et {nb_r} renvoi(s) retrouvés dans ta voix "
-          f"(sur {len(data.get('ouvertures') or []) + len(data.get('passages') or [])} citations, {len(data.get('renvois') or [])} renvois)")
+          f"(sur {len(data.get('ouvertures') or []) + len(data.get('passages') or [])} citations, {len(data.get('renvois') or [])} renvois)"
+          + (f" · 🎭 {nb_s} scène(s) artistique(s) sur {len(data['scenes'])}" if data.get("scenes") else ""))
     if not evs:
         return False
     pages = {p["n"]: pages_dir / p["image"] for p in data.get("pages") or []}
     et = ETIQUETTES.get((data.get("langue") or "fr")[:2], ETIQUETTES["fr"])
     doc = data.get("document") or {}
     taches = []
+    clips = []
     for i, e in enumerate(evs):
+        if e["type"] == "scene":             # version debout ou couchée selon la vidéo ; illisible → scène sautée
+            f = pages_dir / Path(f"{e['fichier']}-{'v' if H > W else 'h'}.mp4").name
+            c = work / f"doc-{video.stem}-{i:02d}.mp4"
+            r_ = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(f), "-an", "-vf",
+                                 f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS}", "-c:v", "libx264",
+                                 "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", str(c)], capture_output=True) if f.exists() else None
+            if r_ and r_.returncode == 0 and c.exists():
+                clips.append((e, c))
+            else:
+                log.warning("scène « %s » absente ou illisible : sautée", e["fichier"])
+            continue
         img = pages.get(e["page"])
         if not img or not img.exists():
             log.warning("page %s absente : affichage sauté", e["page"])
@@ -662,14 +689,14 @@ def appliquer(video: Path, data: dict, pages_dir: Path, work: Path, suite: str =
         taches.append((e, str(img), W, H, doc, str(work / f"doc-{video.stem}-{i:02d}.mp4"), i, et))
     # rendu en parallèle (un clip par processus : la machine GitHub a plusieurs cœurs)
     from concurrent.futures import ProcessPoolExecutor
-    clips = []
-    nw = max(1, min(len(taches), (os.cpu_count() or 2) - 1, 4))
+    nw = max(1, min(max(1, len(taches)), (os.cpu_count() or 2) - 1, 4))
     with ProcessPoolExecutor(max_workers=nw) as ex:
         for t, ok in zip(taches, ex.map(_rendre_tache, taches)):
             if ok:
                 clips.append((t[0], Path(t[5])))
             else:
                 log.warning("clip document %d non rendu : sauté", t[6])
+    clips.sort(key=lambda x: x[0]["debut"])
     if not clips:
         return False
     # son : ta voix intacte + un souffle de papier très discret à chaque entrée
