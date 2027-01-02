@@ -1,0 +1,30 @@
+name: 🔁 Reprise après panne GitHub
+
+# La machine de GitHub s'éteint parfois en plein travail (vu le 01/01/2027 : Faceless, vidéo perdue à la dernière étape).
+# Ici, le lancement repart TOUT SEUL là où il s'est arrêté, 3 essais au plus. Vraie erreur, annulation, relance déjà faite par toi ou
+# publication déjà commencée → rien n'est relancé. Aucun cron : ne tourne qu'après tes propres lancements.
+# Pour l'arrêter : variable du dépôt REPRISE_AUTO = non
+on:
+  workflow_run:
+    workflows: ["📥 Préparer les médias — avant le Montage", "Montage final"]
+    types: [completed]
+
+permissions:
+  actions: write      # relancer les morceaux tombés
+  contents: read
+  checks: read
+
+jobs:
+  reprise:
+    if: github.event.workflow_run.conclusion == 'failure' && vars.REPRISE_AUTO != 'non'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github
+      - name: Panne de machine → relance des morceaux tombés
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 .github/etat/reprise.py

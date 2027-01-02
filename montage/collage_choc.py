@@ -616,8 +616,11 @@ def inserer(video: Path, c: Collage, t: float) -> bool:
         segs = "[v0][a0]"
     g += [f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,{n}[v1]", f"[0:a]atrim=start={t:.3f},asetpts=PTS-STARTPTS,{au},afade=t=in:d=0.05[a1]",
           f"{segs}[cv][ca][v1][a1]concat=n={3 if segs else 2}:v=1:a=1[v][a]"]
+    # vidéo longue : débit plafonné pour rester sous 2 Go (limite des releases GitHub), sans deuxième encodage ensuite
+    plafond = int(1.9e9 * 8 / (d0 + c.duree) * 0.97) - 192_000
+    limite = ["-maxrate", str(plafond), "-bufsize", str(plafond * 2)] if 500_000 < plafond < 20_000_000 else []
     r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video), "-i", str(cv), "-i", str(ca), "-filter_complex", ";".join(g), "-map", "[v]",
-                        "-map", "[a]", "-map_metadata", "0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                        "-map", "[a]", "-map_metadata", "0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", *limite, "-pix_fmt", "yuv420p", "-c:a", "aac",
                         "-b:a", "192k", "-movflags", "+faststart", str(tmp)], capture_output=True, text=True)
     if r.returncode or not tmp.exists() or abs(float(probe(tmp)["duration"]) - d0 - c.duree) > 0.6:
         log.warning("collage : assemblage refusé (%s)", (r.stderr or "durée inattendue")[-200:])
