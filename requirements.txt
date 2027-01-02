@@ -4,6 +4,7 @@ Pillow>=10.3,<13
 opencv-python-headless>=4.8,<5     # détection du visage (OpenCV 5 a retiré le détecteur utilisé)
 requests>=2.31,<3
 faster-whisper>=1.1,<2             # transcription locale gratuite si Groq est indisponible
+av<17                              # av 17+ casse la lecture du son de faster-whisper (02/01/2027)
 gdown>=5.1,<6                      # Google Drive sans compte (lien public)
 arabic-reshaper>=3.0,<4
 python-bidi>=0.4,<1
