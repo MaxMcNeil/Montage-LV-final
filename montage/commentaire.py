@@ -143,6 +143,135 @@ def attribuer(occ: list, words: list, passages: list) -> list:
     return out
 
 
+_ECOUTE = re.compile(r"^🎬")
+
+
+def lire_script(txt: str) -> tuple:
+    """(mots du script à lire, [(position, n° du passage)]) — les lignes « [ ne pas lire … ] » et les repères sont retirés"""
+    from .document import norm_tokens
+    mots, rep, bloc = [], [], False
+    for ligne in str(txt or "").splitlines():
+        x = ligne.strip()
+        if not x:
+            continue
+        if bloc or x.startswith("["):
+            bloc = "]" not in x
+            continue
+        if _ECOUTE.match(x):
+            rep.append((len(mots), len(rep) + 1))
+            continue
+        if x[0] in "▶📊📼#=":
+            continue
+        mots += norm_tokens(x)
+    return mots, rep
+
+
+def caler_script(words: list, script: str) -> list:
+    """[(n° du passage, mot d'avant, mot d'après)] : la place de chaque 🎬 du script dans ta voix (indices de words)"""
+    from difflib import SequenceMatcher
+    from .document import norm_tokens
+    mots, rep = lire_script(script)
+    voix = [(t, k) for k, w in enumerate(words) for t in norm_tokens(w.get("w", ""))]
+    if not mots or not rep or not voix:
+        return []
+    lien = {}
+    for a, b, n in SequenceMatcher(None, mots, [v[0] for v in voix], autojunk=False).get_matching_blocks():
+        lien.update({a + q: b + q for q in range(n)})
+    out, N = [], 18
+    for p, n in rep:
+        av = [lien[i] for i in range(p - 1, max(-1, p - 1 - N), -1) if i in lien]
+        ap = [lien[i] for i in range(p, min(len(mots), p + N)) if i in lien]
+        av = [x for x in av if av[0] - x < 2 * N]
+        ap = [x for x in ap if x - ap[0] < 2 * N]
+        # la phrase COLLÉE au repère a été lue (pas seulement le paragraphe d'avant ou d'après)
+        ok_a = len(av) >= 3 and sum(1 for i in range(max(0, p - 7), p) if i in lien) >= 2
+        ok_b = len(ap) >= 4 and sum(1 for i in range(p, min(len(mots), p + 8)) if i in lien) >= 2
+        if not ok_a and not ok_b:
+            continue                                   # passage pas lu : rien n'est inventé
+        a = av[0] if ok_a else ap[0] - 1
+        b = ap[0] if ok_b else av[0] + 1
+        if ok_a and ok_b and b - a > 40:               # longue improvisation entre les deux
+            a, b = (a, a + 1) if len(av) >= len(ap) else (b - 1, b)
+        out.append((n, voix[max(0, a)][1], voix[min(len(voix) - 1, b)][1], ok_a, ok_b))
+    return out
+
+
+def script_du_commentaire(data: dict) -> str:
+    """Le texte lu : joint à la liste du prompteur (« script »), sinon repris dans le dépôt du prompteur — celui dont les
+    passages sont EXACTEMENT ceux de cette liste. Introuvable → "" (attribution à l'oreille, comme avant)."""
+    if data.get("script"):
+        return str(data["script"])
+    import os
+    import urllib.parse
+    import urllib.request
+    api = "https://api.github.com/repos/" + os.environ.get("DEPOT_PROMPTEUR", "MaxMcNeil/OSINT-teleprompter-")
+    cle = [(round(float(p["start"]), 1), round(float(p["end"]), 1)) for p in data.get("passages") or []]
+
+    def lire(chemin: str, brut: bool = False):
+        for jeton in (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"), None):
+            h = {"User-Agent": "montage", "Accept": "application/vnd.github.raw" if brut else "application/vnd.github+json"}
+            if jeton:
+                h["Authorization"] = f"Bearer {jeton}"
+            try:
+                with urllib.request.urlopen(urllib.request.Request(api + chemin, headers=h), timeout=25) as r:
+                    t = r.read().decode("utf-8")
+                return t if brut else json.loads(t)
+            except Exception:  # noqa: BLE001 - jeton d'un autre dépôt : réessai sans jeton (dépôt public)
+                continue
+        return None
+    arbre = (lire("/git/trees/main:prompter") or {}).get("tree") or []
+    dossiers = sorted((x["path"] for x in arbre if x.get("type") == "tree" and "_commentaire" in x["path"]), reverse=True)[:15]
+    for d in dossiers:
+        q = "/contents/prompter/" + urllib.parse.quote(d)
+        try:
+            ps = json.loads(lire(q + "/passages.json", True) or "{}").get("passages") or []
+            if cle and cle == [(round(float(p["start"]), 1), round(float(p["end"]), 1)) for p in ps]:
+                return lire(q + "/script_teleprompter.txt", True) or ""
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
+def ancrer(occ: list, words: list, passages: list, script: str) -> list:
+    """AUCUN passage oublié (02/01/2027) : chaque 🎬 du script est retrouvé dans ta voix, mot à mot. L'annonce « écoutez ça /
+    اسمعوا هذا » entendue là lui appartient ; mal entendue par la transcription, dite autrement ou oubliée, l'extrait part quand
+    même à cet endroit. Moins de la moitié des places retrouvées (script pas suivi) → attribution d'avant, à l'oreille."""
+    num = {int(p.get("n") or k + 1): k for k, p in enumerate(passages)}
+    C = [c for c in caler_script(words, script) if c[0] in num]
+    if len(C) < max(1, len(passages) / 2):
+        return attribuer(occ, words, passages)
+    out, libres, avant = [], list(occ), -1.0
+    for n, a, b, ok_a, ok_b in C:
+        t0 = float(words[a]["t1"]) - 2.5
+        t1 = float(words[b]["t0"]) + (1.5 if ok_a and ok_b else 6)
+        ref = float(words[a]["t1"]) if ok_a else float(words[b]["t0"])
+        # « écoutez ça » franc d'abord, puis le plus proche
+        o = min((o for o in libres if t0 <= float(o["t1"]) <= t1 and float(o["t1"]) > avant),
+                key=lambda o: (not o.get("short"), abs(float(o["t1"]) - ref)), default=None)
+        why = "place exacte du script"
+        if o is None or not o.get("short"):
+            # mots mal entendus entre les deux phrases : l'extrait part dans le plus grand blanc
+            k = max(range(a, max(a + 1, b)), key=lambda i: float(words[min(i + 1, len(words) - 1)]["t0"]) - float(words[i]["t1"]))
+            if o is None or float(o["t1"]) < float(words[k]["t0"]) - 0.5:
+                o = {"phrase": "(annonce mal entendue)", "w0": k, "w1": k, "t0": float(words[k]["t0"]), "t1": float(words[k]["t1"]), "short": True}
+                why = "annonce mal entendue : placé d'après ton script"
+        if o in libres:
+            libres.remove(o)
+        avant = float(o["t1"])
+        out.append((o, num[n], why))
+    places = [float(o["t1"]) for o, _, _ in out]
+    libres = [o for o in libres if all(not -40 < float(o["t1"]) - t < 1 for t in places) or o.get("short")]   # « écoutez bien… » juste avant la vraie annonce
+    pris = {k for _, k, _ in out}
+    for o in libres:                                    # annonce improvisée : un passage encore libre au même endroit, sinon rien
+        av = max((k for q, k, _ in out if q["t0"] < o["t0"] and k is not None), default=-1)
+        ap = min((k for q, k, _ in out if q["t0"] > o["t0"] and k is not None), default=len(passages))
+        k = next((k for k in range(av + 1, ap) if k not in pris), None)
+        if k is not None:
+            pris.add(k)
+        out.append((o, k, "passage suivant du script" if k is not None else "tous les passages ont déjà été joués (« écoutez ça » en trop)"))
+    return [(o, passages[k] if k is not None else None, why) for o, k, why in sorted(out, key=lambda x: float(x[0]["t0"]))]
+
+
 def bornes_parole(path, a: float, b: float) -> tuple:
     """EXTRAIT rogné au début et à la fin de la PAROLE (25/12/2026, toutes langues) : plus de « trou » entre la fin de
     l'extrait et ta voix qui reprend. 0,15 s gardé avant le premier son de parole, 0,30 s après le dernier. Mesure par
@@ -308,9 +437,16 @@ def preparer(ai, words, sents, att, tr, quiet, orient, work, lang, data, label_f
     # « écoutez ça » : toutes les occurrences, y compris sans vrai silence (le script te fait marquer une pause)
     occ = find_occurrences(words)
     sil = merge(tr.get("silences") or [], quiet)
-    occ = vraies_annonces(occ, words, sil, len(data["passages"]))
+    toutes, occ = occ, vraies_annonces(occ, words, sil, len(data["passages"]))
     inserts = []
-    for o, p, why in attribuer(occ, words, data["passages"]):
+    suite = attribuer(occ, words, data["passages"])
+    try:
+        script = script_du_commentaire(data)
+        if script:
+            suite = ancrer(toutes, words, data["passages"], script)
+    except Exception as e:  # noqa: BLE001 - jamais bloquant
+        log.warning("Commentaire : calage sur le script impossible (%s) → à l'oreille", str(e)[:80])
+    for o, p, why in suite:
         item = {"phrase": o["phrase"], "t0": o["t0"], "why": why, "inserted": False}
         info["items"].append(item)
         if p is None:

@@ -154,3 +154,44 @@ def test_declencheurs_du_prompteur_reconnus():
         w = W(f"bon alors {p}. et la suite")
         occ = find_occurrences(w)
         assert len(occ) == 1 and occ[0]["short"], (lg, p, occ)
+
+
+# ---------- 02/01/2027 : aucun passage oublié, même si « écoutez ça » est mal entendu ----------
+def _joue(txt, passages=P):
+    from montage.keywords import find_occurrences
+    w = W(txt)
+    return [(p and p["n"], round(o["t0"], 1), why) for o, p, why in COM.ancrer(find_occurrences(w), w, passages, SCRIPT)], w
+
+
+SCRIPT = """▶ COMMENTAIRE
+une première phrase très dure pour ouvrir ce sujet grave, regardez ce qu'il dit sur le carnet d'adresses des invités
+🎬 Écoutez ça !
+[ ne pas lire — on entend : « des noms » ]
+voilà des noms que personne ne voulait donner au public depuis des années. maintenant l'avion privé et les vols vers l'île
+🎬 Écoutez ça !
+[ ne pas lire ]
+des dizaines de vols avec des gens connus à bord sans aucun contrôle. et voilà ce que le juge a répondu au procureur
+🎬 Écoutez ça !
+[ ne pas lire ]
+fin du sujet et question ouverte pour vous ce soir"""
+_T = ("bla " * 25 + "regardez ce qu'il dit sur le carnet d'adresses des invités écoutez ça " + "voilà des noms que personne ne voulait donner au public depuis des années. "
+      + "maintenant l'avion privé et les vols vers l'île {} " + "des dizaines de vols avec des gens connus à bord sans aucun contrôle. " + "et voilà ce que le juge a répondu au procureur écoutez ça fin du sujet et question ouverte pour vous ce soir")
+
+
+def test_annonce_mal_entendue_passage_quand_meme_joue_a_sa_place():
+    for faux in ("et coûte sa", "", "écoute sa va"):
+        r, w = _joue(_T.format(faux))
+        assert [n for n, _, _ in r] == [1, 2, 3], (faux, r)
+        ile = next(x for x in w if x["w"] == "l'île")
+        assert abs(r[1][1] - ile["t0"]) < 1.5
+
+
+def test_passage_pas_lu_jamais_invente_ni_decale():
+    r, _ = _joue(_T.format("écoutez ça").replace("maintenant l'avion privé et les vols vers l'île écoutez ça", "je passe")
+                  .replace("des dizaines de vols avec des gens connus à bord sans aucun contrôle.", ""))
+    assert [n for n, _, _ in r if n] == [1, 3]
+
+
+def test_script_pas_suivi_reste_a_l_oreille():
+    r, _ = _joue("mot " * 20 + "écoutez ça " + "mot " * 20 + "écoutez ça fin")
+    assert [n for n, _, _ in r] == [1, 2]
