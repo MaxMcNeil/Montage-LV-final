@@ -4,24 +4,41 @@ name: État
 # Ne modifie aucun autre workflow. Commit seulement si l'état change.
 on:
   workflow_run:
-    workflows: ["Montage final"]
+    workflows: ["Montage final", "📥 Préparer les médias — avant le Montage"]
     types: [completed]
   workflow_dispatch:      # aucune exécution planifiée : seulement après tes propres lancements, ou à la main
 
 permissions:
   contents: write
-  actions: read
-
-concurrency:
-  group: etat
-  cancel-in-progress: true
+  actions: write      # relancer les morceaux tombés après une panne de machine GitHub
+  checks: read
 
 env:
   GEMINI_PAYANTE: ${{ secrets.GEMINI_PAYANTE }}   # clé Gemini payante : si présente, seule clé IA utilisée
   IA_MODE: ${{ vars.IA_MODE }}                      # « gratuit » = ignorer la clé payante
 
 jobs:
+  # 🔁 machine GitHub éteinte en plein travail → les morceaux tombés repartent (3 essais au plus). Dans « État » et non dans un workflow
+  # à part : celui-ci s'affichait « skipped » après CHAQUE lancement réussi, comme une panne. Arrêt : variable REPRISE_AUTO = non
+  reprise:
+    name: 🔁 Reprise (seulement après une panne de machine)
+    if: github.event.workflow_run.conclusion == 'failure' && vars.REPRISE_AUTO != 'non'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github
+      - name: Panne de machine → relance des morceaux tombés
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 .github/etat/reprise.py
+
   etat:
+    concurrency:                 # seulement ici : une mise à jour d'état n'annule jamais une reprise
+      group: etat
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
