@@ -601,8 +601,8 @@ def blanc_apres(words: list, t: float) -> float:
 
 
 # ------------------------------------------------------------------ 5. vidéo déjà finie (Faceless, Build Video)
-def inserer(video: Path, c: Collage, t: float) -> bool:
-    """Glisse le collage dans une vidéo finie, à l'instant t. Le fichier n'est remplacé que si tout est bon."""
+def _inserer_tout(video: Path, c: Collage, t: float) -> bool:
+    """Ancienne méthode, en secours : toute la vidéo est réencodée (long). Le fichier n'est remplacé que si tout est bon."""
     from .util import probe
     i = probe(video)
     W, H, d0 = int(i["w"]), int(i["h"]), float(i["duration"])
@@ -628,6 +628,129 @@ def inserer(video: Path, c: Collage, t: float) -> bool:
         return False
     tmp.replace(video)
     return True
+
+
+def _flux(video: Path) -> tuple:
+    """(en-tête H.264 en hexadécimal, couleurs, réglages x264 lus dans la vidéo)"""
+    import json
+    import re
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=extradata,codec_name,time_base,color_range,color_space,color_transfer,color_primaries,chroma_location",
+                        "-show_data", "-of", "json", str(video)], capture_output=True, text=True, timeout=120)
+    st = (json.loads(r.stdout or "{}").get("streams") or [{}])[0]
+    hexa = "".join(x for l in str(st.get("extradata") or "").splitlines() if ":" in l for x in l.split(":", 1)[1].strip().split("  ")[0].split())
+    with open(video, "rb") as f:                       # réglages de l'encodeur : au début des images (en-tête ou fin de fichier selon la vidéo)
+        tete = f.read(6_000_000)
+    m = re.search(rb"x264 - core.{0,200}?options: ([ -~]{80,1500})", tete, re.S)
+    opt = dict(x.split("=", 1) for x in m.group(1).decode("ascii", "ignore").split() if "=" in x) if m else {}
+    return st, hexa, opt
+
+
+def _inserer_leger(video: Path, c: Collage, t: float) -> bool:
+    """02/01/2027 : seules les quelques secondes autour du collage sont encodées ; TOUT le reste est copié tel quel (ni perte, ni
+    attente). Avant, 13 minutes étaient réencodées deux fois pour 8 secondes d'effet, et la machine GitHub y est morte deux fois.
+    False = recollage impossible à garantir (autre encodeur, en-tête différent…) ; la vidéo n'est alors pas touchée."""
+    from .util import probe
+    i = probe(video)
+    W, H, d0 = int(i["w"]), int(i["h"]), float(i["duration"])
+    st, entete, opt = _flux(video)
+    if st.get("codec_name") != "h264" or not entete or not opt or opt.get("open_gop") not in (None, "0"):
+        return False
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-read_intervals", f"{max(0, t - 30):.3f}%+70",
+                        "-of", "csv=p=0", str(video)], capture_output=True, text=True, timeout=300)
+    cles = sorted(float(l.split(",")[0]) for l in r.stdout.splitlines() if ",K" in l and l.split(",")[0] not in ("", "N/A"))
+    K = next((k for k in cles if k >= t + 0.2), None)      # reprise de la copie : première image complète après le collage
+    if K is None or K > d0 - 1:
+        return False
+    K0 = max((k for k in cles if k <= t - 0.2), default=0.0) if t > 0.05 else 0.0      # avant elle aussi, tout est copié
+    D0 = max(0.0, K0 - 0.01)                               # lecture juste avant l'image clé : l'arrondi n'en perd jamais une
+    cv, ca = c.video(W, H), c.son(video)
+    tmp = video.with_name(video.stem + ".collage-tmp.mp4")
+    debut_ = video.with_name(video.stem + ".collage-debut.mp4")
+    tete_, queue, son_ = (video.with_name(f"{video.stem}.collage-{x}") for x in ("tete.mp4", "queue.mp4", "son.m4a"))
+    liste = video.with_name(video.stem + ".collage-liste.txt")
+    param = [f"{f}={st[k]}" for k, f in (("color_range", "range"), ("color_primaries", "color_primaries"), ("color_transfer", "color_trc"), ("color_space", "colorspace"))
+             if st.get(k) not in (None, "unknown")]
+    n = f"scale={W}:{H},fps={FPS},format=yuv420p,setsar=1" + (",setparams=" + ":".join(param) if param else "")
+    au = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    avant = t > 0.05
+
+    def ff(*a, timeout=1800) -> bool:
+        q = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *map(str, a)], capture_output=True, text=True, timeout=timeout)
+        if q.returncode:
+            log.warning("collage : %s", q.stderr[-200:])
+        return not q.returncode
+    try:
+        g, seg = [f"[1:v]{n}[cv]"], ""
+        if avant:
+            g.append(f"[0:v]trim=0:{t - D0:.3f},setpts=PTS-STARTPTS,{n}[v0]")
+            seg = "[v0]"
+        g += [f"[0:v]trim=start={t - D0:.3f}:end={K - D0 - 0.004:.3f},setpts=PTS-STARTPTS,{n}[v1]", f"{seg}[cv][v1]concat=n={3 if avant else 2}:v=1:a=0,fps={FPS},settb=1/{FPS}[v]"]
+        coul = [x for k, o in (("color_range", "-color_range"), ("color_space", "-colorspace"), ("color_transfer", "-color_trc"), ("color_primaries", "-color_primaries"), ("chroma_location", "-chroma_sample_location"))
+                if st.get(k) not in (None, "unknown", "unspecified") for x in (o, st[k])]
+        vbv = []
+        if float(opt.get("vbv_maxrate") or 0) > 0:
+            vbv = ["-maxrate", f"{opt['vbv_maxrate']}k", "-bufsize", f"{opt['vbv_bufsize']}k"]
+        # même encodeur, mêmes réglages : l'en-tête doit être IDENTIQUE octet pour octet, sinon on ne recolle pas
+        ordre = {"7": "medium", "2": "veryfast", "6": "fast", "4": "faster", "8": "slow"}
+        pareil = False
+        for preset in dict.fromkeys([ordre.get(opt.get("subme"), "medium"), "medium", "veryfast"]):
+            if not ff(*(["-ss", f"{D0:.3f}"] if K0 else []), "-t", f"{K - K0 + 1:.3f}", "-i", video, "-i", cv, "-filter_complex", ";".join(g), "-map", "[v]", "-c:v", "libx264", "-preset", preset,
+                      "-crf", opt.get("crf", "19"), *vbv, "-g", opt.get("keyint", "250"), *coul, "-pix_fmt", "yuv420p", "-r", FPS,
+                      "-video_track_timescale", str(st.get("time_base") or "1/15360").split("/")[-1], tete_):
+                return False
+            if _flux(tete_)[1] == entete:
+                pareil = True
+                break
+            log.debug("en-tête %s : %s ≠ %s", preset, _flux(tete_)[1], entete)
+        if not pareil:
+            log.info("collage : en-tête vidéo différent → recollage sans réencodage impossible")
+            return False
+        a = [f"[1:a]{au}[ca]", f"[0:a]atrim=start={t:.3f},asetpts=PTS-STARTPTS,{au},afade=t=in:d=0.05[a1]"]
+        if avant:
+            a.append(f"[0:a]atrim=0:{t:.3f},asetpts=PTS-STARTPTS,{au},afade=t=out:st={max(0, t - 0.06):.3f}:d=0.06[a0]")
+        a.append(f"{'[a0]' if avant else ''}[ca][a1]concat=n={3 if avant else 2}:v=0:a=1[a]")
+        if not ff("-vn", "-i", video, "-i", ca, "-filter_complex", ";".join(a), "-map", "[a]", "-c:a", "aac", "-b:a", "192k", son_):
+            return False
+        if not ff("-ss", f"{K + 0.01:.3f}", "-noaccurate_seek", "-i", video, "-map", "0:v:0", "-c", "copy", "-avoid_negative_ts", "make_zero", queue):
+            return False
+        if K0 and not ff("-i", video, "-map", "0:v:0", "-c", "copy", "-frames:v", round(K0 * FPS), debut_):
+            return False
+        liste.write_text("".join(f"file '{x.resolve()}'\n" for x in ([debut_] if K0 else []) + [tete_, queue]), encoding="utf-8")
+        if not ff("-f", "concat", "-safe", "0", "-i", liste, "-i", son_, "-i", video, "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "2", "-c", "copy",
+                  "-movflags", "+faststart", tmp):
+            return False
+
+        def images(f) -> int:
+            q = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(f)],
+                               capture_output=True, text=True, timeout=600)
+            return int(q.stdout.strip().strip(",") or 0)
+        # preuves avant de remplacer : durée, nombre exact d'images, et les deux raccords se décodent sans la moindre erreur
+        attendu = images(video) + images(cv)
+        joint = float(probe(tete_)["duration"])
+        q = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(0, K0 - 3):.3f}", "-i", str(tmp), "-t", f"{joint + 8:.3f}", "-f", "null", "-"], capture_output=True, text=True, timeout=600)
+        if abs(float(probe(tmp)["duration"]) - d0 - c.duree) > 0.25 or abs(images(tmp) - attendu) > 2 or q.returncode or q.stderr.strip():
+            log.warning("collage : recollage refusé au contrôle (%s)", (q.stderr or "durée ou images inattendues")[-160:])
+            return False
+        tmp.replace(video)
+        log.info("collage : posé sans réencoder la vidéo (%.0f s encodées sur %.0f)", joint, d0)
+        return True
+    except Exception as e:  # noqa: BLE001 - jamais bloquant
+        log.warning("collage : recollage impossible (%s)", str(e)[:160])
+        return False
+    finally:
+        for f in (debut_, tete_, queue, son_, liste, tmp):
+            f.unlink(missing_ok=True)
+
+
+def inserer(video: Path, c: Collage, t: float) -> bool:
+    """Glisse le collage dans une vidéo finie, à l'instant t. Le fichier n'est remplacé que si tout est bon."""
+    from .util import probe
+    if _inserer_leger(video, c, t):
+        return True
+    if float(probe(video)["duration"]) > 420:               # vidéo longue : jamais de réencodage complet pour un effet de 8 secondes
+        log.warning("collage : non posé (recollage rapide impossible sur cette vidéo longue) → vidéo gardée telle quelle")
+        return False
+    return _inserer_tout(video, c, t)
 
 
 def sans_collage(src: Path, dst: Path, c0: float, c1: float) -> bool:
