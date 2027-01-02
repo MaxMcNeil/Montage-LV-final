@@ -805,3 +805,72 @@ def vers_vertical(segs: list, x_c: dict, work: Path):
         raise
     log.info("Commentaire : %d cadre(s) de la vidéo commentée refait(s) pour la version verticale", len(remis))
     return restore
+
+
+# ── garde-fou (02/01/2027) : la liste des extraits est-elle bien celle de CETTE vidéo ? ──
+SEUIL_SUJET = 0.10      # mesuré sur 20 vrais scripts : autre sujet ≤ 0,08 (0,15 même sujet réécrit) ; lu à 40 % seulement : 0,37
+
+
+def part_lue(script: str, words: list) -> float:
+    """Part des suites de 3 mots du script retrouvées dans ta voix (0 = rien à voir, 0,7 = script suivi)."""
+    from .document import norm_tokens
+    tri = lambda t: {tuple(t[i:i + 3]) for i in range(len(t) - 2)}   # noqa: E731
+    s = tri(lire_script(script)[0])
+    v = tri([t for w in words for t in norm_tokens(w.get("w", ""))])
+    return len(s & v) / len(s) if s else 0.0
+
+
+def verifier_sujet(data: dict, words: list, pieces: list, lister=None) -> tuple:
+    """(liste à utiliser, message, arrêt). Liste d'un AUTRE sujet (restée dans Drive) → la bonne est cherchée parmi les derniers
+    scripts du prompteur ; introuvable → arrêt avant toute dépense, rien n'est publié. Aucun avis possible (pas de script,
+    voix trop courte, dépôt injoignable) → on continue comme avant."""
+    if not data or len(words) < 120:
+        return data, "", False
+    script = script_du_commentaire(data)
+    if len(lire_script(script)[0]) < 60:
+        return data, "", False
+    p = part_lue(script, words)
+    if p >= SEUIL_SUJET:
+        return data, f"liste des extraits conforme à ta voix ({p:.0%} du script reconnu)", False
+    noms = {_norm(re.sub(r"^\d+_", "", Path(str(n)).stem)) for n in pieces}
+    for d in (lister or derniers_commentaires)():
+        if part_lue(str(d.get("script") or ""), words) >= 0.25 and _norm(Path(str(d.get("video") or "")).stem) in noms:
+            return d, f"la liste des extraits était celle d'une autre vidéo (« {data.get('video')} ») : remplacée par la bonne (« {d.get('video')} »)", False
+    return data, (f"La liste des extraits est celle d'une AUTRE vidéo : « {data.get('video')} » ({p:.0%} de son script reconnu dans ta "
+                  "voix). Arrêt AVANT toute dépense Gemini, rien n'est publié. Relance le prompteur (OSINT, commentaire d'une vidéo) "
+                  "pour ce sujet, ou relance le Montage en mode « normal » (sans extraits)."), True
+
+
+def derniers_commentaires(n: int = 8) -> list:
+    """Les derniers commentaires écrits par le prompteur (passages + script). Jamais bloquant : [] si injoignable."""
+    import os
+    import urllib.parse
+    import urllib.request
+    api = "https://api.github.com/repos/" + os.environ.get("DEPOT_PROMPTEUR", "MaxMcNeil/OSINT-teleprompter-")
+
+    def lire(chemin: str, brut: bool):
+        for jeton in (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"), None):
+            h = {"User-Agent": "montage", "Accept": "application/vnd.github.raw" if brut else "application/vnd.github+json"}
+            if jeton:
+                h["Authorization"] = f"Bearer {jeton}"
+            try:
+                with urllib.request.urlopen(urllib.request.Request(api + chemin, headers=h), timeout=25) as r:
+                    return r.read().decode("utf-8")
+            except Exception:  # noqa: BLE001
+                continue
+        return ""
+    out = []
+    try:
+        arbre = json.loads(lire("/git/trees/main:prompter", False) or "{}").get("tree") or []
+        for d in sorted((x["path"] for x in arbre if x.get("type") == "tree" and "_commentaire" in x["path"]), reverse=True)[:n]:
+            q = "/contents/prompter/" + urllib.parse.quote(d)
+            try:
+                j = json.loads(lire(q + "/passages.json", True) or "{}")
+            except ValueError:
+                continue
+            if j.get("passages"):
+                j["script"] = j.get("script") or lire(q + "/script_teleprompter.txt", True)
+                out.append(j)
+    except Exception:  # noqa: BLE001
+        pass
+    return out

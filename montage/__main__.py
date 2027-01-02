@@ -211,6 +211,27 @@ def main(argv=None) -> int:
     sents = sentences(words)
     log.info("Transcription : %d mots, %d phrases, langue %s", len(words), len(sents), lang)
 
+    # 🛑 la liste des extraits (Drive) est-elle bien celle de CETTE vidéo ? Sinon la bonne, sinon arrêt avant toute dépense
+    pj = Path(os.environ.get("COMMENTAIRE_PASSAGES", "input/commentaire-passages.json"))
+    if opts.get("mode") == "commentaire" and pj.exists() and not (Path(a.cuts).parent / "document" / "commentaire-document.json").exists():
+        from . import commentaire as COM0
+        stop = False
+        try:
+            avant_ = COM0.charger(pj)
+            d_, msg_, stop = COM0.verifier_sujet(avant_, words, [f.name for f in Path(a.attachments).rglob("*") if f.is_file()])
+            if msg_ and not stop:
+                log.info("Commentaire : %s", msg_)
+            if d_ is not avant_:
+                pj.write_text(json.dumps(d_, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:  # noqa: BLE001 - jamais bloquant
+            log.warning("Commentaire : contrôle du sujet impossible (%s)", str(e)[:120])
+        if stop:
+            print(f"::error title=Mauvaise liste d'extraits::{msg_}")
+            if os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f_:
+                    f_.write(f"### 🛑 Mauvaise liste d'extraits\n\n{msg_}\n")
+            return 3
+
     # ⚡ commentaire en SHORT (28/12/2026) : le prompteur l'a marqué dans sa liste → montage 9:16 dédié
     from . import short_com as SC
     doc_json = Path(a.cuts).parent / "document" / "commentaire-document.json"
